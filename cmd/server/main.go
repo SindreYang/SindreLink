@@ -73,9 +73,10 @@ func(a *app) plugin(w http.ResponseWriter,r *http.Request){
 }
 func(a *app) applySites(s l.State)error{
  if a.cfg.Caddy==""{if len(s.Sites)==0{return nil};return errors.New("Caddy executable not configured")}
+ enabled:=0;for _,x:=range s.Sites{if x.Enabled{enabled++}};if enabled==0{a.caddy.Stop();return nil}
  var b strings.Builder;b.WriteString("{\n admin 127.0.0.1:2019\n}\n")
  keys:=[]string{};for k:=range s.Sites{keys=append(keys,k)};sort.Strings(keys)
- for _,k:=range keys{x:=s.Sites[k];if !x.Enabled{continue};if e:=l.ValidateSite(s,x);e!=nil{return e};fmt.Fprintf(&b,"%s {\n reverse_proxy %s\n log\n}\n",x.Domain,x.Upstream)}
+ for _,k:=range keys{x:=s.Sites[k];if !x.Enabled{continue};if e:=l.ValidateSite(s,x);e!=nil{return e};fmt.Fprintf(&b,"%s {\n",x.Domain);if x.AllowCIDRs!=""{fmt.Fprintf(&b," @denied not remote_ip %s\n respond @denied 403\n",strings.Join(strings.Fields(x.AllowCIDRs)," "))};if x.PasswordHash!=""{fmt.Fprintf(&b," basic_auth {\n link %s\n }\n",x.PasswordHash)};fmt.Fprintf(&b," reverse_proxy %s\n log\n}\n",x.Upstream)}
  path:=filepath.Join(a.cfg.Data,"Caddyfile");if e:=l.Write(path,[]byte(b.String()));e!=nil{return e}
  if e:=l.Run(a.ctx,a.cfg.Caddy,"validate","--config",path,"--adapter","caddyfile");e!=nil{return e}
  if a.caddy.Running(){return l.Run(a.ctx,a.cfg.Caddy,"reload","--config",path,"--adapter","caddyfile","--address","127.0.0.1:2019")}

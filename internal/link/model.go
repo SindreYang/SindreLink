@@ -18,7 +18,7 @@ import (
 
 type Device struct { ID string; Name string; OS string; LastSeen time.Time; TokenHash string `json:"TokenHash,omitempty"`; Applied string; Status string; LatencyMS int64; Revoked bool }
 type Tunnel struct { ID string; Name string; Device string; Visitor string; Mode string; LocalIP string; LocalPort int; Port int; Enabled bool }
-type Site struct { ID string; Domain string; Upstream string; Enabled bool }
+type Site struct { ID string; Domain string; Upstream string; Enabled bool; PasswordHash string; AllowCIDRs string }
 type State struct { Devices map[string]Device; Tunnels map[string]Tunnel; Sites map[string]Site }
 type ServerConfig struct { Key string; Host string; Listen string; FRPPort int; TLSCert string; TLSKey string; Data string; FRPS string; Caddy string; PluginAddr string; MinPort int; MaxPort int }
 type AgentConfig struct { Server string; Key string; Data string; FRPC string; CA string }
@@ -58,6 +58,8 @@ func ValidateSite(s State,x Site) error {
  host,p,e:=net.SplitHostPort(x.Upstream);if e!=nil||!regexp.MustCompile("^[0-9]{1,5}$").MatchString(p)||host==""{return fmt.Errorf("upstream must be host:port")}
  if net.ParseIP(host)==nil&&!domainRE.MatchString(host)&&host!="localhost"{return fmt.Errorf("invalid upstream host")}
  if port,err:=net.LookupPort("tcp",p);err!=nil||!Port(port){return fmt.Errorf("invalid upstream port")}
+ if x.PasswordHash!=""&&!regexp.MustCompile("^\\$2[aby]\\$[0-9]{2}\\$[./A-Za-z0-9]{53}$").MatchString(x.PasswordHash){return fmt.Errorf("invalid bcrypt password hash")}
+ for _,ip:=range strings.Fields(x.AllowCIDRs){if net.ParseIP(ip)==nil{if _,_,err:=net.ParseCIDR(ip);err!=nil{return fmt.Errorf("invalid allowed IP/CIDR")}}}
  for id,v:=range s.Sites{if id!=x.ID&&v.Domain==x.Domain{return fmt.Errorf("domain already exists")}}
  return nil
 }
