@@ -1,7 +1,7 @@
 package main
 
 import(
- "context";"embed";"encoding/json";"errors";"flag";"fmt";"io";"io/fs";"log";"net";"net/http";"os";"os/signal";"path/filepath";"strings";"sync";"time";"sort"
+ "context";"crypto/tls";"embed";"encoding/json";"errors";"flag";"fmt";"io/fs";"log";"net";"net/http";"os";"os/signal";"path/filepath";"strings";"sync";"time";"sort"
  l "github.com/SindreYang/SindreLink/internal/link"
 )
 //go:embed web/*
@@ -14,7 +14,7 @@ func auth(r *http.Request)string{return strings.TrimPrefix(r.Header.Get("Authori
 func (a *app) admin(r *http.Request)bool { c,e:=r.Cookie("link_session");return e==nil&&a.sessions[c.Value].After(time.Now()) }
 func (a *app) save(s l.State)error{if e:=l.Save(filepath.Join(a.cfg.Data,"state.json"),s);e!=nil{return e};a.state=s;return nil}
 func clone(s l.State)l.State{b,_:=json.Marshal(s);v:=l.NewState();json.Unmarshal(b,&v);return v}
-func (a *app) device(id,token string)bool{d,ok:=a.state.Devices[id];return ok&&!d.Revoked&&l.Equal(d.TokenHash,l.Hash(token))}
+func (a *app) device(id,token string)bool{d,ok:=a.state.Devices[id];return ok&&!d.Revoked&&l.Equal(d.TokenHash,l.Secret(a.cfg.Key,"device:"+token))}
 func (a *app) api(w http.ResponseWriter,r *http.Request){
  a.mu.Lock();defer a.mu.Unlock()
  if r.Method=="POST"&&r.URL.Path=="/api/login"{
@@ -27,12 +27,12 @@ func (a *app) api(w http.ResponseWriter,r *http.Request){
  if !l.Equal(auth(r),a.cfg.Key){http.Error(w,"unauthorized",401);return}
  var in l.SyncRequest;if e:=decode(w,r,&in);e!=nil{fail(w,e);return};if len(in.Name)>100||len(in.OS)>100{fail(w,errors.New("invalid device"));return}
  id,e:=l.Random();if e!=nil{fail(w,e);return};token,e:=l.Random();if e!=nil{fail(w,e);return}
- s:=clone(a.state);s.Devices[id]=l.Device{ID:id,Name:in.Name,OS:in.OS,TokenHash:l.Hash(token),LastSeen:time.Now()}
+ s:=clone(a.state);s.Devices[id]=l.Device{ID:id,Name:in.Name,OS:in.OS,TokenHash:l.Secret(a.cfg.Key,"device:"+token),LastSeen:time.Now()}
  if e=a.save(s);e!=nil{fail(w,e);return};send(w,l.Enrollment{ID:id,Token:token});return
  }
  if r.Method=="POST"&&r.URL.Path=="/api/sync"{
  var in l.SyncRequest;if e:=decode(w,r,&in);e!=nil{fail(w,e);return};if !a.device(in.ID,auth(r)){http.Error(w,"revoked or unauthorized",401);return}
- d:=a.state.Devices[in.ID];d.LastSeen=time.Now();d.Applied=in.Applied;if len(in.Status)<300{d.Status=in.Status};a.state.Devices[in.ID]=d
+ d:=a.state.Devices[in.ID];d.LastSeen=time.Now();d.Applied=in.Applied;d.LatencyMS=in.LatencyMS;if len(in.Status)<300{d.Status=in.Status};a.state.Devices[in.ID]=d
  cfg,e:=l.FRPC(a.cfg,a.state,in.ID,auth(r));if e!=nil{fail(w,e);return};send(w,l.SyncResponse{Config:cfg,Version:l.Hash(string(cfg))});return
  }
  if !a.admin(r){http.Error(w,"unauthorized",401);return}
@@ -41,6 +41,12 @@ func (a *app) api(w http.ResponseWriter,r *http.Request){
  if r.Method=="GET"&&(r.URL.Path=="/api/state"||r.URL.Path=="/api/backup"){s:=clone(a.state);for id,d:=range s.Devices{d.TokenHash="";s.Devices[id]=d};send(w,s);return}
  s:=clone(a.state)
  switch {
+ case r.Method=="POST"&&r.URL.Path=="/api/restore":
+ var restored l.State;if e:=decode(w,r,&restored);e!=nil{fail(w,e);return}
+ if restored.Tunnels==nil||restored.Sites==nil{fail(w,errors.New("invalid backup"));return}
+ s.Tunnels=restored.Tunnels;s.Sites=restored.Sites
+ for id,t:=range s.Tunnels{if id!=t.ID{fail(w,errors.New("invalid tunnel id"));return};if e:=l.ValidateTunnel(s,t,a.cfg.MinPort,a.cfg.MaxPort);e!=nil{fail(w,e);return}}
+ for id,x:=range s.Sites{if id!=x.ID{fail(w,errors.New("invalid website id"));return};if e:=l.ValidateSite(s,x);e!=nil{fail(w,e);return}}
  case r.Method=="POST"&&r.URL.Path=="/api/tunnel":
  var t l.Tunnel;if e:=decode(w,r,&t);e!=nil{fail(w,e);return};if t.ID==""{t.ID,_=l.Random()};if t.LocalIP==""{t.LocalIP="127.0.0.1"};if t.Port==0&&(t.Mode=="tcp"||t.Mode=="udp"){for p:=a.cfg.MinPort;p<=a.cfg.MaxPort;p++{t.Port=p;if l.ValidateTunnel(s,t,a.cfg.MinPort,a.cfg.MaxPort)==nil{break};t.Port=0}}
  if e:=l.ValidateTunnel(s,t,a.cfg.MinPort,a.cfg.MaxPort);e!=nil{fail(w,e);return};s.Tunnels[t.ID]=t
@@ -53,8 +59,8 @@ func (a *app) api(w http.ResponseWriter,r *http.Request){
  default:http.NotFound(w,r);return
  }
  old:=a.state
- if strings.HasPrefix(r.URL.Path,"/api/site"){if e:=a.applySites(s);e!=nil{fail(w,e);return}}
- if e:=a.save(s);e!=nil{if strings.HasPrefix(r.URL.Path,"/api/site"){_ = a.applySites(old)};fail(w,e);return};log.Print("management change: ",r.Method," ",r.URL.Path);send(w,l.M{"ok":true})
+ if (strings.HasPrefix(r.URL.Path,"/api/site")||r.URL.Path=="/api/restore"){if e:=a.applySites(s);e!=nil{fail(w,e);return}}
+ if e:=a.save(s);e!=nil{if (strings.HasPrefix(r.URL.Path,"/api/site")||r.URL.Path=="/api/restore"){_ = a.applySites(old)};fail(w,e);return};log.Print("management change: ",r.Method," ",r.URL.Path);send(w,l.M{"ok":true})
 }
 func(a *app) plugin(w http.ResponseWriter,r *http.Request){
  a.mu.Lock();defer a.mu.Unlock()
@@ -79,8 +85,9 @@ func main(){
  config:=flag.String("config","server.json","configuration file");flag.Parse()
  c:=l.ServerConfig{Listen:":8443",FRPPort:7000,Data:"data",FRPS:"frps",PluginAddr:"127.0.0.1:17001",MinPort:20000,MaxPort:29999}
  if e:=l.Read(*config,&c);e!=nil{log.Fatal(e)}
- if len(c.Key)<32||c.Host==""||c.TLSCert==""||c.TLSKey==""||!l.Port(c.FRPPort)||!l.Port(c.MinPort)||!l.Port(c.MaxPort)||c.MinPort>c.MaxPort{log.Fatal("configure host, strong key (>=32 characters), TLS files and ports")}
+ if len(c.Key)<32||strings.HasPrefix(c.Key,"REPLACE_")||c.Host==""||c.TLSCert==""||c.TLSKey==""||!l.Port(c.FRPPort)||!l.Port(c.MinPort)||!l.Port(c.MaxPort)||c.MinPort>c.MaxPort{log.Fatal("configure host, strong key (>=32 characters), TLS files and ports")}
  h,_,e:=net.SplitHostPort(c.PluginAddr);if e!=nil||h!="127.0.0.1"{log.Fatal("plugin must bind loopback")}
+ if _,e:=tls.LoadX509KeyPair(c.TLSCert,c.TLSKey);e!=nil{log.Fatal(e)}
  ctx,cancel:=signal.NotifyContext(context.Background(),os.Interrupt);defer cancel()
  a:=&app{cfg:c,state:l.NewState(),sessions:map[string]time.Time{},ctx:ctx}
  if e:=l.Read(filepath.Join(c.Data,"state.json"),&a.state);e!=nil&&!os.IsNotExist(e){log.Fatal(e)}
@@ -97,5 +104,5 @@ func main(){
  go func(){t:=time.NewTicker(5*time.Second);defer t.Stop();for{select{case<-ctx.Done():return;case<-t.C:if !frp.Running(){if e:=frp.Start(ctx,c.FRPS,"-c",fp);e!=nil{log.Print(e)}}}}}()
  log.Print("management listening ",c.Listen)
  if e=srv.ListenAndServeTLS(c.TLSCert,c.TLSKey);e!=nil&&e!=http.ErrServerClosed{log.Print(e)}
- _=io.Discard
+
 }
