@@ -1,0 +1,1 @@
+{"Server":"https://link.example.com:8443","Key":"REPLACE_WITH_YOUR_KEY","CA":"ca.pem","FRPC":"frpc","Data":"client-data"}

@@ -1,0 +1,7 @@
+/data/
+/client-data/
+/bin/
+*.exe
+*.pem
+*.key
+*.crt
