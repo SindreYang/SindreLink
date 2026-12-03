@@ -2,9 +2,13 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/sha1"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -42,6 +46,8 @@ func TestCaddyLoopback(t *testing.T) {
 	t.Setenv("SINDRE_CADDY_ADMIN", adminAddr)
 	t.Setenv("SINDRE_CADDY_HTTP", httpPort)
 	t.Setenv("SINDRE_CADDY_HTTPS", httpsPort)
+	faultFile := filepath.Join(dir, "fail-reload")
+	t.Setenv("SINDRE_CADDY_FAULT", faultFile)
 	t.Setenv("XDG_DATA_HOME", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	// Keep production-generated site routes intact. Only isolate listeners
@@ -53,6 +59,9 @@ config="$3"
 sed "s/127.0.0.1:2019/$SINDRE_CADDY_ADMIN/; 1a\
  http_port $SINDRE_CADDY_HTTP\n https_port $SINDRE_CADDY_HTTPS\n default_bind 127.0.0.1\n local_certs\n skip_install_trust" "$config" > "$config.test"
 if [ "$1" = "reload" ]; then
+    if [ -f "$SINDRE_CADDY_FAULT" ]; then
+        printf '\ninvalid-test-caddy-config {\n' >> "$config.test"
+    fi
     exec "$SINDRE_CADDY_BIN" reload --config "$config.test" --adapter caddyfile --address "$SINDRE_CADDY_ADMIN"
 fi
 exec "$SINDRE_CADDY_BIN" "$1" --config "$config.test" --adapter caddyfile
@@ -63,6 +72,10 @@ exec "$SINDRE_CADDY_BIN" "$1" --config "$config.test" --adapter caddyfile
 	}
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/socket" {
+			serveCaddyTestSocket(w, r)
+			return
+		}
 		if r.URL.Path == "/events" {
 			w.Header().Set("Content-Type", "text/event-stream")
 			io.WriteString(w, "data: loopback\n\n")
@@ -173,15 +186,107 @@ exec "$SINDRE_CADDY_BIN" "$1" --config "$config.test" --adapter caddyfile
 	if body, headers := get("https", "allowed.localhost", "/events", password, http.StatusOK); !strings.Contains(body, "data: loopback") || !strings.HasPrefix(headers.Get("Content-Type"), "text/event-stream") {
 		t.Fatal("SSE event did not reach client")
 	}
+	checkCaddyTestSocket(t, client, "https://allowed.localhost:"+httpsPort+"/socket", password)
 	get("https", "denied.localhost", "/probe", password, http.StatusForbidden)
+	appliedPath := filepath.Join(dir, "Caddyfile")
+	original, err := os.ReadFile(appliedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	id := strings.Repeat("b", 64)
 	site := state.Sites[id]
 	site.AllowCIDRs = "127.0.0.1/32"
 	state.Sites[id] = site
+	if err := os.WriteFile(faultFile, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.applySites(state); err == nil || !strings.Contains(err.Error(), "reload Caddy candidate") {
+		t.Fatal("expected actual Caddy reload to reject the invalid candidate")
+	}
+	if saved, err := os.ReadFile(appliedPath); err != nil || !bytes.Equal(saved, original) {
+		t.Fatal("rejected reload replaced the last valid file")
+	}
+	get("https", "denied.localhost", "/probe", password, http.StatusForbidden)
+	if err := os.Remove(faultFile); err != nil {
+		t.Fatal(err)
+	}
 	if err := a.applySites(state); err != nil {
 		t.Fatal(err)
 	}
 	if body, _ := get("https", "denied.localhost", "/probe", password, http.StatusOK); body != "upstream:/probe" {
 		t.Fatal("updated access rule did not take effect after reload")
+	}
+}
+
+// The fixture only accepts one small WebSocket message at an isolated endpoint.
+func serveCaddyTestSocket(w http.ResponseWriter, r *http.Request) {
+	key := r.Header.Get("Sec-WebSocket-Key")
+	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || key == "" {
+		http.Error(w, "expected an upgrade", http.StatusBadRequest)
+		return
+	}
+	conn, rw, err := w.(http.Hijacker).Hijack()
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(3 * time.Second))
+	sum := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	accept := base64.StdEncoding.EncodeToString(sum[:])
+	fmt.Fprintf(rw, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", accept)
+	if rw.Flush() != nil {
+		return
+	}
+	var frame [10]byte
+	if _, err := io.ReadFull(rw, frame[:]); err != nil || frame[0] != 0x81 || frame[1] != 0x84 {
+		return
+	}
+	for i := 0; i < 4; i++ {
+		frame[6+i] ^= frame[2+i]
+	}
+	if string(frame[6:]) == "ping" {
+		rw.Write([]byte{0x81, 4, 'p', 'o', 'n', 'g'})
+		rw.Flush()
+	}
+}
+
+func checkCaddyTestSocket(t *testing.T, client *http.Client, url, password string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.SetBasicAuth("link", password)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	req.Header.Set("Sec-WebSocket-Version", "13")
+	req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	socketClient := *client
+	socketClient.Timeout = 0 // The request context bounds time without wrapping the upgrade stream.
+	resp, err := socketClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusSwitchingProtocols || resp.Header.Get("Sec-WebSocket-Accept") != "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" {
+		t.Fatalf("WebSocket upgrade failed: %d", resp.StatusCode)
+	}
+	wire, ok := resp.Body.(io.ReadWriter)
+	if !ok {
+		t.Fatal("upgraded response is not bidirectional")
+	}
+	mask := [4]byte{9, 7, 5, 3}
+	frame := []byte{0x81, 0x84, mask[0], mask[1], mask[2], mask[3]}
+	for i, b := range []byte("ping") {
+		frame = append(frame, b^mask[i])
+	}
+	if _, err := wire.Write(frame); err != nil {
+		t.Fatal(err)
+	}
+	var reply [6]byte
+	if _, err := io.ReadFull(wire, reply[:]); err != nil || !bytes.Equal(reply[:], []byte{0x81, 4, 'p', 'o', 'n', 'g'}) {
+		t.Fatalf("WebSocket frame did not round trip: %v", err)
 	}
 }
