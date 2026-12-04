@@ -23,4 +23,69 @@ for(const [id,path] of [["tunnelForm","tunnel"],["siteForm","site"]]){$(id).onsu
 $("backup").onclick=async()=>{try{const b=new Blob([JSON.stringify(await api("backup"),null,2)],{type:"application/json"});const u=URL.createObjectURL(b);const a=node("a","");a.href=u;a.download="sindrelink-backup.json";a.click();URL.revokeObjectURL(u)}catch(e){showError(e)}};
 refresh().catch(()=>{});setInterval(()=>{if(!$("dashboard").hidden)refresh().catch(showError)},5000);
 
-$("restore").onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>1048576)throw Error("配置过大");if(!confirm("替换全部穿透和网站配置？"))return;await api("restore","POST",JSON.parse(await f.text()));await refresh()}catch(e){showError(e)}finally{e.target.value=""}};
+
+let pendingBackup=null, restoreSelection=0;
+function clearRestore(){
+  restoreSelection++;
+  pendingBackup=null;
+  $("restoreForm").hidden=true;
+  $("restoreDevices").replaceChildren();
+  $("restore").value="";
+}
+$("cancelRestore").onclick=clearRestore;
+$("restore").onchange=async e=>{
+  const f=e.target.files[0];
+  clearRestore();
+  if(!f)return;
+  const selection=restoreSelection;
+  try{
+    if(f.size>1048576)throw Error("配置过大");
+    const raw=await f.text();
+    if(selection!==restoreSelection)return;
+    const b=JSON.parse(raw);
+    const record=o=>o!==null&&typeof o==="object"&&!Array.isArray(o);
+    if(!record(b)||!record(b.Tunnels)||!record(b.Sites)||(b.Version!==undefined&&b.Version!==0&&b.Version!==1))throw Error("无效或不支持的备份");
+    const ids=new Set();
+    for(const t of Object.values(b.Tunnels)){
+      if(!t||!/^[a-f0-9]{64}$/.test(t.Device)||(t.Visitor&&!/^[a-f0-9]{64}$/.test(t.Visitor)))throw Error("备份包含无效设备");
+      ids.add(t.Device);
+      if(t.Visitor)ids.add(t.Visitor);
+    }
+    if(ids.size&&!Object.values(state.Devices).some(d=>!d.Revoked))throw Error("请先在本服务器注册目标设备");
+    for(const id of ids){
+      const name=b.Devices?.[id]?.Name;
+      const label=node("label","备份设备："+(name||"未命名")+" · "+id.slice(0,8));
+      const select=node("select","");
+      options(select,true);
+      select.options[0].textContent="选择本服务器设备";
+      for(const o of [...select.options].slice(1))o.textContent+=" · "+o.value.slice(0,8);
+      select.required=true;
+      select.dataset.source=id;
+      select.value=id;
+      label.append(select);
+      $("restoreDevices").append(label);
+    }
+    pendingBackup=b;
+    $("restoreForm").hidden=false;
+  }catch(e){if(selection===restoreSelection){clearRestore();showError(e)}}
+};
+$("restoreForm").onsubmit=async e=>{
+  e.preventDefault();
+  if(!pendingBackup)return;
+  const map={};
+  const used=new Set();
+  for(const sel of $("restoreDevices").querySelectorAll("select")){
+    if(used.has(sel.value)){showError(Error("不同备份设备必须选择不同目标设备"));return}
+    used.add(sel.value);
+    map[sel.dataset.source]=sel.value;
+  }
+  if(!confirm("替换全部穿透和网站配置？启用的公网映射将重新生效。"))return;
+  const submit=e.currentTarget.querySelector("button[type=submit],button:not([type])");
+  submit.disabled=$("restore").disabled=$("cancelRestore").disabled=true;
+  try{
+    await api("restore","POST",{...pendingBackup,DeviceMap:map});
+    clearRestore();
+    $("message").textContent="配置已恢复";
+    await refresh();
+  }catch(e){showError(e)}finally{submit.disabled=$("restore").disabled=$("cancelRestore").disabled=false}
+};
