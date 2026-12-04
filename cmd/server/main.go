@@ -39,15 +39,13 @@ func (a *app) api(w http.ResponseWriter,r *http.Request){
  if !a.admin(r){http.Error(w,"unauthorized",401);return}
  if r.Method!="GET"&&r.Header.Get("X-Link-Request")!="1"{http.Error(w,"invalid request",403);return}
  if r.Method=="POST"&&r.URL.Path=="/api/logout"{c,_:=r.Cookie("link_session");delete(a.sessions,c.Value);http.SetCookie(w,&http.Cookie{Name:"link_session",Value:"",Path:"/",MaxAge:-1,Secure:true,HttpOnly:true});send(w,l.M{"ok":true});return}
- if r.Method=="GET"&&(r.URL.Path=="/api/state"||r.URL.Path=="/api/backup"){s:=clone(a.state);for id,d:=range s.Devices{d.TokenHash="";s.Devices[id]=d};send(w,s);return}
+ if r.Method=="GET"&&r.URL.Path=="/api/state"{s:=clone(a.state);for id,d:=range s.Devices{d.TokenHash="";s.Devices[id]=d};send(w,s);return}
+ if r.Method=="GET"&&r.URL.Path=="/api/backup"{send(w,a.backup());return}
  s:=clone(a.state)
  switch {
  case r.Method=="POST"&&r.URL.Path=="/api/restore":
- var restored l.State;if e:=decode(w,r,&restored);e!=nil{fail(w,e);return}
- if restored.Tunnels==nil||restored.Sites==nil{fail(w,errors.New("invalid backup"));return}
- s.Tunnels=restored.Tunnels;s.Sites=restored.Sites
- for id,t:=range s.Tunnels{if id!=t.ID{fail(w,errors.New("invalid tunnel id"));return};if e:=l.ValidateTunnel(s,t,a.cfg.MinPort,a.cfg.MaxPort);e!=nil{fail(w,e);return}}
- for id,x:=range s.Sites{if id!=x.ID{fail(w,errors.New("invalid website id"));return};if e:=l.ValidateSite(s,x);e!=nil{fail(w,e);return}}
+ var err error
+ s,err=a.restoreCandidate(w,r,s);if err!=nil{fail(w,err);return}
  case r.Method=="POST"&&r.URL.Path=="/api/tunnel":
  var t l.Tunnel;if e:=decode(w,r,&t);e!=nil{fail(w,e);return};if t.ID==""{t.ID,_=l.Random()};if t.LocalIP==""{t.LocalIP="127.0.0.1"};if t.Port==0&&(t.Mode=="tcp"||t.Mode=="udp"){for p:=a.cfg.MinPort;p<=a.cfg.MaxPort;p++{t.Port=p;if l.ValidateTunnel(s,t,a.cfg.MinPort,a.cfg.MaxPort)==nil{break};t.Port=0}}
  if e:=l.ValidateTunnel(s,t,a.cfg.MinPort,a.cfg.MaxPort);e!=nil{fail(w,e);return};s.Tunnels[t.ID]=t
@@ -78,10 +76,7 @@ func(a *app) applySites(s l.State)error{
  var b strings.Builder;b.WriteString("{\n admin 127.0.0.1:2019\n}\n")
  keys:=[]string{};for k:=range s.Sites{keys=append(keys,k)};sort.Strings(keys)
  for _,k:=range keys{x:=s.Sites[k];if !x.Enabled{continue};if e:=l.ValidateSite(s,x);e!=nil{return e};fmt.Fprintf(&b,"%s {\n",x.Domain);if x.AllowCIDRs!=""{fmt.Fprintf(&b," @denied not remote_ip %s\n respond @denied 403\n",strings.Join(strings.Fields(x.AllowCIDRs)," "))};if x.PasswordHash!=""{fmt.Fprintf(&b," basic_auth {\n link %s\n }\n",x.PasswordHash)};fmt.Fprintf(&b," reverse_proxy %s\n log\n}\n",x.Upstream)}
- path:=filepath.Join(a.cfg.Data,"Caddyfile");if e:=l.Write(path,[]byte(b.String()));e!=nil{return e}
- if e:=l.Run(a.ctx,a.cfg.Caddy,"validate","--config",path,"--adapter","caddyfile");e!=nil{return e}
- if a.caddy.Running(){return l.Run(a.ctx,a.cfg.Caddy,"reload","--config",path,"--adapter","caddyfile","--address","127.0.0.1:2019")}
- return a.caddy.Start(a.ctx,a.cfg.Caddy,"run","--config",path,"--adapter","caddyfile")
+ return a.applyCaddyfile([]byte(b.String()))
 }
 func main(){
  config:=flag.String("config","server.json","configuration file");flag.Parse()

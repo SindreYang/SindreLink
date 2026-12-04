@@ -1,0 +1,24 @@
+name: Acceptance contract
+on:
+  pull_request:
+    paths:
+      - "docs/acceptance.json"
+      - "docs/acceptance.md"
+      - "scripts/check_acceptance.py"
+      - "tests/test_acceptance_gate.py"
+      - ".github/workflows/acceptance-contract.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m unittest discover -s tests -p test_acceptance_gate.py -v
