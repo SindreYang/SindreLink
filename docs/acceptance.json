@@ -14,6 +14,12 @@
     {"id": "CLIENT", "environment": "desktop-and-headless", "criterion": "Windows 托盘与自启动、Linux 无界面运行、重启后自动恢复；卸载可停止驻留"},
     {"id": "OBSERVE", "environment": "isolated-integration", "criterion": "设备状态、实际流量与直连/中转模式可核对；诊断限于授权节点，日志可定位失败"},
     {"id": "RESTORE", "environment": "clean-restore", "criterion": "在空环境恢复备份并复跑核心功能；无效备份不覆盖现行配置，敏感信息不落入公开产物"},
-    {"id": "SOAK", "environment": "two-independent-networks", "criterion": "连续运行至少 24 小时，记录断网和重启恢复、资源峰值及配置一致性"}
+    {"id": "SOAK", "environment": "two-independent-networks", "criterion": "连续运行至少 24 小时，记录断网和重启恢复、资源峰值及配置一致性"},
+    {"id": "MESH_ENROLL", "environment": "clean-windows-and-linux", "criterion": "Windows 和 Linux 普通使用者运行预配置安装包，无手装依赖、账号或服务器地址，只输入六位码；错误不锁定，成功后取得虚拟 IP，不接管原有 Tailscale"},
+    {"id": "MESH_BOOT", "environment": "clean-windows-and-linux", "criterion": "Windows 和 Linux 整机重启，不输入新码，恢复同一设备身份、虚拟 IP 与实际应用访问；仅重启后台不能替代"},
+    {"id": "MESH_DIRECT", "environment": "two-independent-networks", "criterion": "两台授权设备分处独立网络，使用虚拟 IP 双向交换普通应用的数据，双方诊断确认直连"},
+    {"id": "MESH_RELAY", "environment": "two-independent-networks", "criterion": "只在授权隔离网络阻断直连，重新建连自动走真实 DERP；核对双方诊断与双向应用数据，解除阻断后复验直连"},
+    {"id": "MESH_REVOKE", "environment": "end-to-end-mesh", "criterion": "管理员撤销设备后，新应用连接被拒绝，未撤销设备保持可用；被撤销设备只能用新码获授权重新加入"},
+    {"id": "MESH_SOAK", "environment": "two-independent-networks", "criterion": "同一候选组网跨两网持续运行至少 24 小时，记录可用性与资源峰值，覆盖断网恢复、后台或整机重启以及中转与直连转换"}
   ]
 }

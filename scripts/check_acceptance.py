@@ -12,6 +12,8 @@ from urllib.parse import urlsplit
 REQUIREMENTS = Path(__file__).resolve().parents[1] / "docs" / "acceptance.json"
 STATUS = {"pass", "fail", "blocked", "pending"}
 COMMIT = re.compile(r"[0-9a-f]{40}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+MESH_ARTIFACTS = {"server", "windows_installer", "linux_package"}
 
 
 def read_json(path):
@@ -77,6 +79,16 @@ def verify_evidence(item, gate, environment, revision):
         raise ValueError(f"{gate}: 证据须为不含凭据或查询参数的 HTTPS 链接")
 
 
+def verify_mesh_artifacts(candidate, tested, gate):
+    """私有组网的每条证据必须绑定同一份候选产物清单。"""
+    if (not isinstance(candidate, dict) or candidate.keys() != MESH_ARTIFACTS
+            or any(not isinstance(value, str) or not SHA256.fullmatch(value)
+                   for value in candidate.values())):
+        raise ValueError(f"{gate}: 候选组网产物需要完整 SHA-256 清单")
+    if tested != candidate:
+        raise ValueError(f"{gate}: 验收产物 SHA-256 与候选不一致")
+
+
 def evaluate(doc, requirements, revision):
     """校验记录，返回仍未通过的验收 ID 及状态。"""
     if not COMMIT.fullmatch(revision):
@@ -99,6 +111,8 @@ def evaluate(doc, requirements, revision):
         seen.add(gate)
         if status == "pass":
             verify_evidence(item, gate, requirements[gate], revision)
+            if gate.startswith("MESH_"):
+                verify_mesh_artifacts(doc.get("artifacts"), item.get("artifacts"), gate)
         outcomes[gate] = status
     return {gate: status for gate, status in outcomes.items() if status != "pass"}
 
