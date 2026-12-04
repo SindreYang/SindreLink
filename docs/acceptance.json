@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "required": [
+    {"id": "BUILD", "environment": "platform-matrix", "criterion": "两个二进制在目标 Windows/Linux 平台构建，校验和匹配，干净环境实际启动"},
+    {"id": "DEVICE", "environment": "isolated-integration", "criterion": "设备可注册、显示在线、撤销并重连；配置版本一致，坏配置保留上一版"},
+    {"id": "ADMIN", "environment": "isolated-integration", "criterion": "管理端 HTTPS、强密钥、独立设备凭证；未授权操作被拒绝，日志不泄露密钥"},
+    {"id": "TCP", "environment": "isolated-integration", "criterion": "授权 TCP 映射完成双向数据回传，并确认未配置端口保持关闭"},
+    {"id": "UDP", "environment": "isolated-integration", "criterion": "实际收发 UDP 数据报，确认目标映射、重启后的恢复与默认不暴露"},
+    {"id": "P2P", "environment": "two-independent-networks", "criterion": "两台授权客户端位于独立网络；双端确认 FRP XTCP 路径并完成数据传输"},
+    {"id": "RELAY", "environment": "two-independent-networks", "criterion": "测试网络阻断直连后，授权新连接自动切至 STCP，且确认无公网数据端口暴露"},
+    {"id": "WEB", "environment": "isolated-integration", "criterion": "域名反代、HTTP 跳转 HTTPS、WebSocket 与 SSE 实际通过，失败重载保留旧配置"},
+    {"id": "CERT", "environment": "authorized-domain", "criterion": "测试域名完成 ACME 申请与续期，服务实际提交新证书，记录到期日及失败恢复"},
+    {"id": "ACCESS", "environment": "isolated-integration", "criterion": "网站密码与 CIDR 规则的允许、拒绝均验证，客户端不能用伪造转发头绕过限制"},
+    {"id": "CLIENT", "environment": "desktop-and-headless", "criterion": "Windows 托盘与自启动、Linux 无界面运行、重启后自动恢复；卸载可停止驻留"},
+    {"id": "OBSERVE", "environment": "isolated-integration", "criterion": "设备状态、实际流量与直连/中转模式可核对；诊断限于授权节点，日志可定位失败"},
+    {"id": "RESTORE", "environment": "clean-restore", "criterion": "在空环境恢复备份并复跑核心功能；无效备份不覆盖现行配置，敏感信息不落入公开产物"},
+    {"id": "SOAK", "environment": "two-independent-networks", "criterion": "连续运行至少 24 小时，记录断网和重启恢复、资源峰值及配置一致性"}
+  ]
+}
