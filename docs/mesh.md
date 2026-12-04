@@ -27,3 +27,13 @@
 组网默认关闭。只在受控测试服务器同时设置 `SINDRELINK_MESH_ORIGIN`（受信的 Headscale HTTPS 地址）和 `SINDRELINK_MESH_API_KEY`（服务端专用管理凭证），重启后「设置」才会出现「私有组网」。两项均未设置时，FRP 和网站功能不变。有一项遗漏时启动即报错，不以不完整配置运行。
 
 管理员通过现有会话生成入网码，设备只能向预配置的 SindreLink HTTPS 服务提交代码。连接到哪台 Headscale 由管理员事先固定；入网请求不能指定上游地址。管理凭证不进入网页、备份和设备响应。当前入口只把注册凭证交给调用方，安装包及后台客户端自动入网仍未接通。
+
+## Linux 桌面组网试验
+
+在隔离环境，管理员在程序旁预置 `mesh-client.json`：
+
+```json
+{"Server":"https://manager.example.invalid","Control":"https://headscale.example.invalid"}
+```
+
+启用组网页之前，应由管理员或未来安装器部署专用组网后台服务和随包验证的官方 CLI。当前只使用 `/run/sindrelink/mesh.sock` 和 `/usr/lib/sindrelink/tailscale`，绝不回退到系统现有 Tailscale 服务；需要专用独立的状态目录及受管的系统服务。客户端使用系统信任的 HTTPS，既不接受子网路由也不覆盖 DNS。界面无需输入服务器、账号或密钥。若本机服务未就绪，不会消耗入网码。当前不是成品安装包，Windows 和 macOS 不启用此试验入口。
