@@ -6,6 +6,7 @@ on:
       - '.github/workflows/windows-mesh.yml'
       - 'desktop/**'
       - 'internal/mesh/client*.go'
+      - 'tests/fetch-headscale-fixture.sh'
 
 permissions:
   contents: read
@@ -65,3 +66,16 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exe)) {
             throw 'Windows desktop build failed.'
           }
+  loopback-lab:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    env:
+      SINDRELINK_DISPOSABLE_VM: 'yes'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify official Headscale binary
+        shell: bash
+        run: bash tests/fetch-headscale-fixture.sh "$(cygpath -u "$RUNNER_TEMP")/headscale"
+      - name: Verify Windows can reach the isolated WSL Headscale
+        shell: pwsh
+        run: ./packaging/windows/Test-HeadscaleLoopback.ps1 -HeadscalePath (Join-Path $env:RUNNER_TEMP 'headscale')
