@@ -71,8 +71,14 @@ policy:
     $config | Set-Content -Encoding utf8NoBOM -LiteralPath (Join-Path $work 'config.yaml')
     '{"tagOwners":{"tag:sindrelink":[]},"acls":[]}' | Set-Content -Encoding utf8NoBOM -LiteralPath (Join-Path $work 'policy.hujson')
     Copy-Item -LiteralPath $headscale -Destination (Join-Path $work 'headscale')
-    $linuxWork = (& wsl.exe -d $distro -- wslpath -a $work).Trim()
-    if ($LASTEXITCODE -ne 0 -or $linuxWork -notmatch '^/mnt/') { throw 'Could not locate the disposable files in WSL.' }
+    # WSL interprets backslashes while building the Linux command line.
+    # An imported rootfs uses the default DrvFs mount layout; pass a Linux path
+    # directly and validate its input file exists before proceeding.
+    if ($work -notmatch '^[A-Za-z]:\\') { throw 'Expected a local drive for the Windows lab files.' }
+    $drive = $work.Substring(0, 1).ToLowerInvariant()
+    $linuxWork = "/mnt/$drive/" + $work.Substring(3).Replace('\', '/')
+    & wsl.exe -d $distro -- test -f "$linuxWork/config.yaml"
+    if ($LASTEXITCODE -ne 0) { throw 'The disposable Windows files are not visible in the WSL drive mount.' }
     & wsl.exe -d $distro -- mkdir -m 700 /root/lab
     if ($LASTEXITCODE -ne 0) { throw 'Could not create the lab directory.' }
     foreach ($file in 'headscale','config.yaml','cert.pem','key.pem','policy.hujson') {
