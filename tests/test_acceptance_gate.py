@@ -26,9 +26,41 @@ class AcceptanceTest(unittest.TestCase):
 
     def test_repository_matrix(self):
         required = load_requirements(REQUIREMENTS)
-        self.assertEqual(len(required), 14)
+        self.assertEqual(set(required), {
+            "BUILD", "DEVICE", "ADMIN", "TCP", "UDP", "P2P", "RELAY", "WEB",
+            "CERT", "ACCESS", "CLIENT", "OBSERVE", "RESTORE", "SOAK",
+            "MESH_ENROLL", "MESH_BOOT", "MESH_DIRECT", "MESH_RELAY",
+            "MESH_REVOKE", "MESH_SOAK",
+        })
         self.assertEqual(required["CERT"], "authorized-domain")
         self.assertEqual(required["RELAY"], "two-independent-networks")
+
+    def test_mesh_evidence_needs_exact_candidate_artifacts(self):
+        gate = "MESH_RELAY"
+        self.required[gate] = "two-independent-networks"
+        manifest = {"server": "1" * 64, "windows_installer": "2" * 64, "linux_package": "3" * 64}
+        valid = dict(self.empty, artifacts=manifest,
+                     results=[self.result(gate, artifacts=manifest)])
+        self.assertNotIn(gate, evaluate(valid, self.required, REVISION))
+        for candidate, tested in (
+            (None, manifest),
+            ({"server": "1" * 64}, manifest),
+            (dict(manifest, linux_package="3" * 63), manifest),
+            (manifest, None),
+            (manifest, dict(manifest, windows_installer="4" * 64)),
+        ):
+            with self.subTest(candidate=candidate, tested=tested), self.assertRaises(ValueError):
+                evaluate(dict(valid, artifacts=candidate,
+                              results=[self.result(gate, artifacts=tested)]), self.required, REVISION)
+
+    def test_mesh_loopback_cannot_satisfy_cross_network_gate(self):
+        gate = "MESH_DIRECT"
+        self.required[gate] = "two-independent-networks"
+        manifest = {"server": "1" * 64, "windows_installer": "2" * 64, "linux_package": "3" * 64}
+        doc = dict(self.empty, artifacts=manifest,
+                   results=[self.result(gate, environment="isolated-integration", artifacts=manifest)])
+        with self.assertRaises(ValueError):
+            evaluate(doc, self.required, REVISION)
 
     def test_omission_and_failure_are_not_pass(self):
         doc = dict(self.empty, results=[{"id": "TCP", "status": "fail"}])

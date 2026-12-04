@@ -10,6 +10,7 @@
 | 数据通路 | TCP、UDP、P2P、RELAY | TCP/UDP 双向收发；两台授权机器跨独立网络测试，在客户端与服务端实际核对 XTCP 或 STCP，而不是从延迟猜测 |
 | 网站 | WEB、CERT、ACCESS | 独立测试域名；实际 HTTP/HTTPS、WebSocket、SSE；访问控制的允许与拒绝；ACME 首次签发和续期更新记录 |
 | 日常使用 | CLIENT、OBSERVE、RESTORE | 干净 Windows 桌面和 Linux 无界面环境、自启动、日志与真实连接状态；备份到新环境恢复并重跑核心用例 |
+| 私有组网 | MESH_ENROLL、MESH_BOOT、MESH_DIRECT、MESH_RELAY、MESH_REVOKE、MESH_SOAK | Windows/Linux 干净安装只输入六位码；整机重启、跨独立网络直连与自动中转、撤销、24 小时稳定性分别取证。FRP XTCP/STCP 实测不能替代组网证据。 |
 | 发布前 | SOAK 与最终证据审查 | 至少 24 小时，同一候选构建；断线和重启后重新连接，记录资源峰值及配置一致性 |
 
 详细条件以 [验收矩阵](acceptance.json) 为准。运行任何网络测试前确认环境及目标明确由用户授权；测试不改生产 DNS、防火墙或公网端口。固定管理密钥由部署者配置，不把管理密钥下发为设备凭证。日志、截图与公开 CI 不包含密钥、认证头、会话、真实内网拓扑或未脱敏地址。
@@ -37,6 +38,8 @@
 ```
 
 `pass` 条目额外要求同一候选的 `revision`、矩阵指定的 `environment`、UTC `tested_at`、不含凭据的 HTTPS `evidence` 及描述实测结果的 `notes`。其他状态为 `pending`、`blocked` 和 `fail`；省略视为待验收。
+
+私有组网任一条目要标为 `pass`，还需在记录顶层和该条目中各写入同一份 `artifacts`：`server`、`windows_installer` 和 `linux_package` 的实际 SHA-256（64 位小写十六进制）。审核时按证据核对这一候选产物，备用版本、仅构建、同机 DERP 试验和后台重启均不能替代对应实测。
 
 ```sh
 python scripts/check_acceptance.py --evidence path/to/rc-results.json --revision "$(git rev-parse HEAD)"
