@@ -1,0 +1,50 @@
+name: Linux mesh package layout
+on:
+  pull_request:
+    paths:
+      - 'packaging/linux/**'
+      - '.github/workflows/linux-mesh-package.yml'
+      - 'internal/mesh/client_linux.go'
+      - 'desktop/mesh.go'
+      - 'cmd/server/mesh_installed_linux_test.go'
+      - 'tests/headscale_acceptance.sh'
+      - 'tests/fetch-headscale-fixture.sh'
+      - 'tests/build-tailscale-fixture.sh'
+
+permissions:
+  contents: read
+
+jobs:
+  layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check package permissions, configuration and systemd paths
+        run: bash packaging/linux/test-deb.sh
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.12'
+          cache: false
+      - name: Install compiler dependencies
+        run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev
+      - name: Compile preconfigured desktop
+        working-directory: desktop
+        run: go build -mod=mod -o "$RUNNER_TEMP/SindreLinkDesktop" .
+      - name: Compile pinned official lab clients
+        run: bash tests/build-tailscale-fixture.sh "$RUNNER_TEMP"
+      - name: Verify pinned official Headscale fixture
+        run: bash tests/fetch-headscale-fixture.sh "$RUNNER_TEMP/headscale"
+      - name: Assemble package and exercise service lifecycle
+        env:
+          SINDRELINK_DISPOSABLE_VM: 'yes'
+        run: |
+          printf '{"Server":"https://manager.example.invalid","Control":"https://control.example.invalid"}\n' > "$RUNNER_TEMP/profile.json"
+          bash packaging/linux/build-deb.sh 0.0.1 "$RUNNER_TEMP/profile.json" "$(id -un)" \
+            "$RUNNER_TEMP/SindreLinkDesktop" "$RUNNER_TEMP/tailscale" "$RUNNER_TEMP/tailscaled" "$RUNNER_TEMP/sindrelink.deb"
+          HEADSCALE_BINARY="$RUNNER_TEMP/headscale" SINDRELINK_TEST_INSTALLED_PACKAGE="$RUNNER_TEMP/sindrelink.deb" bash tests/headscale_acceptance.sh

@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+# Upgrades preserve the running instance and the administrator's startup choice.
+# Stop only this package's unit before its executable is removed.
+if [ "${1:-}" = remove ] && [ -d /run/systemd/system ]; then
+  systemctl stop sindrelink-mesh.service
+  systemctl disable sindrelink-mesh.service
+fi

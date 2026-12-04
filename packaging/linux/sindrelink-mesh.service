@@ -1,0 +1,22 @@
+[Unit]
+Description=SindreLink private network
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/sindrelink/mesh.env
+RuntimeDirectory=sindrelink
+RuntimeDirectoryMode=0755
+StateDirectory=sindrelink-mesh
+StateDirectoryMode=0700
+ExecCondition=/usr/lib/sindrelink/mesh-service-check preflight
+ExecStart=/usr/lib/sindrelink/tailscaled --state=/var/lib/sindrelink-mesh/state --socket=/run/sindrelink/mesh.sock --tun=slmesh0 --port=0 --no-logs-no-support
+ExecStartPost=/usr/lib/sindrelink/mesh-service-check operator
+TimeoutStartSec=20
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

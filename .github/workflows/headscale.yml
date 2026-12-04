@@ -1,0 +1,47 @@
+name: Headscale loopback enrollment
+on:
+  pull_request:
+    paths:
+      - 'internal/mesh/**'
+      - 'cmd/server/mesh_*.go'
+      - 'tests/headscale_acceptance.sh'
+      - 'tests/fetch-headscale-fixture.sh'
+      - 'tests/build-tailscale-fixture.sh'
+      - '.github/workflows/headscale.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  enroll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.12'
+          cache: false
+      - name: Verify pinned official Headscale fixture
+        run: bash tests/fetch-headscale-fixture.sh "$RUNNER_TEMP/headscale"
+      - name: Verify real key exchange over HTTPS
+        run: HEADSCALE_BINARY="$RUNNER_TEMP/headscale" bash tests/headscale_acceptance.sh
+  dataplane:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.12'
+          cache: false
+      - name: Build pinned official Tailscale clients for isolated tests
+        run: bash tests/build-tailscale-fixture.sh "$RUNNER_TEMP"
+      - name: Verify pinned official Headscale fixture
+        run: bash tests/fetch-headscale-fixture.sh "$RUNNER_TEMP/headscale"
+      - name: Verify two-node WireGuard reachability and restart
+        run: |
+          HEADSCALE_BINARY="$RUNNER_TEMP/headscale" \
+          SINDRELINK_TEST_TAILSCALE="$RUNNER_TEMP/tailscale" \
+          SINDRELINK_TEST_TAILSCALED="$RUNNER_TEMP/tailscaled" \
+          bash tests/headscale_acceptance.sh
