@@ -1,11 +1,18 @@
-# Hosted-runner feasibility check only. Does not install a Windows VPN or change trust.
+# Isolated Headscale lab. Optional enrollment changes trust only in the disposable VM.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$HeadscalePath)
+param(
+    [Parameter(Mandatory)][string]$HeadscalePath,
+    [string]$LabMsiPath,
+    [string]$LabMsiSha256
+)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or
     $env:SINDRELINK_DISPOSABLE_VM -ne 'yes') {
     throw 'Run only on an explicitly disposable GitHub-hosted Windows VM.'
+}
+if ([bool]$LabMsiPath -ne [bool]$LabMsiSha256) {
+    throw 'Enrollment requires both the signed MSI and its pinned SHA-256.'
 }
 $headscale = (Get-Item -LiteralPath $HeadscalePath).FullName
 $distro = 'SindreLinkLab-' + [Guid]::NewGuid().ToString('N')
@@ -13,6 +20,8 @@ $work = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP $distro)
 $archive = Join-Path $work 'rootfs.tar.gz'
 $installed = $false
 $server = $null
+$rootAdded = $false
+$rootStore = $null
 try {
     Invoke-WebRequest 'https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.8-x86_64.tar.gz' -OutFile $archive
     if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne '2d7f46af9b7e86ad64ebeba3fe9b75b62dd5b259e708afb2ab21268f627696e5') {
@@ -113,11 +122,61 @@ with opener.open(sys.argv[2] + "/health", timeout=2) as r:
         throw 'Windows could not verify and reach the WSL Headscale loopback HTTPS endpoint.'
     }
     Write-Output 'Windows reached real Headscale on loopback with the explicit lab certificate.'
+    if ($LabMsiPath) {
+        $apiOutput = & wsl.exe -d $distro -- /root/lab/headscale --config /root/lab/config.yaml apikeys create --expiration 10m -o json
+        if ($LASTEXITCODE -ne 0) { throw 'Could not mint the isolated management API key.' }
+        $apiKey = ($apiOutput | Out-String) | ConvertFrom-Json
+        if ($apiKey -isnot [string] -or $apiKey -notmatch '^[A-Za-z0-9._-]{10,}$') {
+            throw 'Unexpected isolated management API key format.'
+        }
+        $apiFile = Join-Path $work 'api-key'
+        Set-Content -NoNewline -Encoding utf8NoBOM -LiteralPath $apiFile -Value $apiKey
+        $apiKey = $null
+        $apiOutput = $null
+
+        # The real installed service runs as SYSTEM and needs this one exact
+        # throwaway root. Never touch CurrentUser or an existing root.
+        $der = Join-Path $work 'cert.cer'
+        & openssl x509 -in $cert -outform der -out $der
+        if ($LASTEXITCODE -ne 0) { throw 'Could not encode the isolated lab certificate.' }
+        $rootCert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($der)
+        $rootStore = [System.Security.Cryptography.X509Certificates.X509Store]::new('Root','LocalMachine')
+        $rootStore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+        $findType = [System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint
+        if ($rootStore.Certificates.Find($findType, $rootCert.Thumbprint, $false).Count -ne 0) {
+            throw 'Unexpected existing root certificate with the lab thumbprint.'
+        }
+        $rootStore.Add($rootCert)
+        $rootAdded = $true
+
+        $env:SINDRELINK_TEST_WINDOWS_LAB = 'yes'
+        $env:SINDRELINK_TEST_WINDOWS_MSI = (Get-Item -LiteralPath $LabMsiPath).FullName
+        $env:SINDRELINK_TEST_WINDOWS_MSI_SHA256 = $LabMsiSha256
+        $env:SINDRELINK_TEST_HEADSCALE_ORIGIN = $origin
+        $env:SINDRELINK_TEST_HEADSCALE_CA = $cert
+        $env:SINDRELINK_TEST_HEADSCALE_TLS_KEY = $key
+        $env:SINDRELINK_TEST_HEADSCALE_KEY_FILE = $apiFile
+        go test -count=1 -timeout=5m -v ./cmd/server -run '^TestInstalledWindowsMeshJoin$'
+        if ($LASTEXITCODE -ne 0) { throw 'Windows signed backend enrollment did not pass.' }
+    }
 } finally {
+    $cleanupError = $null
+    if ($null -ne $rootStore) {
+        try {
+            if ($rootAdded) {
+                $rootStore.Remove($rootCert)
+                if ($rootStore.Certificates.Find($findType, $rootCert.Thumbprint, $false).Count -ne 0) {
+                    throw 'The isolated root certificate remained installed.'
+                }
+            }
+        } catch { $cleanupError = $_ }
+        finally { $rootStore.Dispose() }
+    }
     if ($installed) {
         & wsl.exe --unregister $distro
         if ($LASTEXITCODE -ne 0) { Write-Warning 'Failed to unregister the temporary WSL lab; discard the VM.' }
     }
     if ($null -ne $server) { Remove-Job -Job $server -Force -ErrorAction SilentlyContinue }
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+    if ($null -ne $cleanupError) { throw $cleanupError }
 }

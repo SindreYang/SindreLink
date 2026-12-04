@@ -6,6 +6,7 @@ on:
       - '.github/workflows/windows-mesh.yml'
       - 'desktop/**'
       - 'internal/mesh/client*.go'
+      - 'cmd/server/mesh*.go'
       - 'tests/fetch-headscale-fixture.sh'
 
 permissions:
@@ -68,7 +69,7 @@ jobs:
           }
   loopback-lab:
     runs-on: windows-2025
-    timeout-minutes: 12
+    timeout-minutes: 18
     env:
       SINDRELINK_DISPOSABLE_VM: 'yes'
     steps:
@@ -76,6 +77,16 @@ jobs:
       - name: Verify official Headscale binary
         shell: bash
         run: bash tests/fetch-headscale-fixture.sh "$(cygpath -u "$RUNNER_TEMP")/headscale"
-      - name: Verify Windows can reach the isolated WSL Headscale
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.12'
+          cache: false
+      - name: Exercise real numeric enrollment on the signed Windows service
         shell: pwsh
-        run: ./packaging/windows/Test-HeadscaleLoopback.ps1 -HeadscalePath (Join-Path $env:RUNNER_TEMP 'headscale')
+        env:
+          MSI_URL: https://pkgs.tailscale.com/stable/tailscale-setup-1.104.7-amd64.msi
+          MSI_SHA256: 676B5B32FDD1AEAEE90D8E8F38E222635B216FBDFBF877BF01CB1D7CDA330EC5
+        run: |
+          $msi = Join-Path $env:RUNNER_TEMP 'tailscale-join-lab.msi'
+          Invoke-WebRequest -Uri $env:MSI_URL -OutFile $msi
+          ./packaging/windows/Test-HeadscaleLoopback.ps1 -HeadscalePath (Join-Path $env:RUNNER_TEMP 'headscale') -LabMsiPath $msi -LabMsiSha256 $env:MSI_SHA256
