@@ -18,3 +18,27 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check package permissions, configuration and systemd paths
         run: bash packaging/linux/test-deb.sh
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.12'
+          cache: false
+      - name: Install compiler dependencies
+        run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev
+      - name: Compile preconfigured desktop
+        working-directory: desktop
+        run: go build -mod=mod -o "$RUNNER_TEMP/SindreLinkDesktop" .
+      - name: Compile pinned official lab clients
+        run: GOBIN="$RUNNER_TEMP" go install tailscale.com/cmd/tailscale@v1.80.3 tailscale.com/cmd/tailscaled@v1.80.3
+      - name: Assemble package and exercise service lifecycle
+        env:
+          SINDRELINK_DISPOSABLE_VM: 'yes'
+        run: |
+          printf '{"Server":"https://manager.example.invalid","Control":"https://control.example.invalid"}\n' > "$RUNNER_TEMP/profile.json"
+          bash packaging/linux/build-deb.sh 0.0.1 "$RUNNER_TEMP/profile.json" "$(id -un)" \
+            "$RUNNER_TEMP/SindreLinkDesktop" "$RUNNER_TEMP/tailscale" "$RUNNER_TEMP/tailscaled" "$RUNNER_TEMP/sindrelink.deb"
+          bash packaging/linux/test-install.sh "$RUNNER_TEMP/sindrelink.deb"

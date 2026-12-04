@@ -15,7 +15,8 @@ test "$(readlink "$root/usr/lib/sindrelink/mesh-client.json")" = /etc/sindrelink
 grep -Fx 'SINDRELINK_MESH_OPERATOR=meshuser' "$root/etc/sindrelink/mesh.env"
 grep -F -- '--socket=/run/sindrelink/mesh.sock' "$root/usr/lib/systemd/system/sindrelink-mesh.service"
 test ! -e "$root/DEBIAN/postinst"
-test ! -e "$root/DEBIAN/prerm"
+test -x "$root/DEBIAN/prerm"
+test -x "$root/DEBIAN/postrm"
 printf '{"Server":"http://manager.example.invalid","Control":"https://control.example.invalid"}\n' >"$d/bad"
 if bash "$here/build-deb.sh" 0.0.1 "$d/bad" meshuser "$bin" "$bin" "$bin" "$d/bad.deb"; then
   echo 'HTTP profile unexpectedly accepted' >&2
