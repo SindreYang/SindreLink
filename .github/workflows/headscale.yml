@@ -3,7 +3,7 @@ on:
   pull_request:
     paths:
       - 'internal/mesh/**'
-      - 'cmd/server/mesh_api*.go'
+      - 'cmd/server/mesh_*.go'
       - 'tests/headscale_acceptance.sh'
       - '.github/workflows/headscale.yml'
 

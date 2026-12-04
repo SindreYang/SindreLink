@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strings"
 
 	l "github.com/SindreYang/SindreLink/internal/link"
 	"github.com/SindreYang/SindreLink/internal/mesh"
@@ -25,6 +26,10 @@ func (a *app) meshAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.TLS == nil {
 		http.Error(w, "HTTPS required", http.StatusBadRequest)
+		return
+	}
+	if r.URL.Path == "/api/mesh/devices" || strings.HasPrefix(r.URL.Path, "/api/mesh/devices/") {
+		a.meshDevices(w, r)
 		return
 	}
 	switch r.URL.Path {

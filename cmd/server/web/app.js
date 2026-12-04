@@ -20,7 +20,7 @@ $("loginform").onsubmit=async e=>{e.preventDefault();try{await api("login","POST
 $("logout").onclick=async()=>{await api("logout","POST",{});location.reload()};
 document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{
   for(const id of ["devices","tunnels","sites","diagnostics","settings"])$(id).hidden=id!==b.dataset.tab;
-  if(b.dataset.tab==="settings")api("mesh/status").then(s=>{$("meshSettings").hidden=!s.enabled}).catch(showError);
+  if(b.dataset.tab==="settings")api("mesh/status").then(s=>{$("meshSettings").hidden=!s.enabled;if(s.enabled)return refreshMesh()}).catch(showError);
 });
 for(const [id,path] of [["tunnelForm","tunnel"],["siteForm","site"]]){$(id).onsubmit=async e=>{e.preventDefault();try{const f=e.currentTarget;const o=Object.fromEntries(new FormData(f));o.Enabled=f.elements.Enabled.checked;if(path==="tunnel"){o.LocalPort=Number(o.LocalPort);o.Port=Number(o.Port);if(["tcp","udp"].includes(o.Mode)){o.Visitor="";if(!confirm("将服务暴露到公网？"))return}}await api(path,"POST",o);f.reset();await refresh();$("message").textContent=""}catch(e){showError(e)}}}
 $("backup").onclick=async()=>{try{const b=new Blob([JSON.stringify(await api("backup"),null,2)],{type:"application/json"});const u=URL.createObjectURL(b);const a=node("a","");a.href=u;a.download="sindrelink-backup.json";a.click();URL.revokeObjectURL(u)}catch(e){showError(e)}};
@@ -39,3 +39,22 @@ $("meshInvite").onclick=async()=>{
     meshCodeTimer=setTimeout(()=>{output.textContent="入网码已到期"},Math.max(0,until-Date.now()));
   }catch(e){showError(e)}finally{b.disabled=false}
 };
+
+async function refreshMesh(){
+  const {devices}=await api("mesh/devices");
+  const list=$("meshDevices");
+  list.replaceChildren();
+  if(!devices.length){list.append(node("p","暂无组网设备"));return}
+  for(const d of devices){
+    const name=d.name||"未命名设备", ips=d.addresses||[];
+    const buttons=[];
+    if(ips.length)buttons.push(btn("复制地址",async()=>{await navigator.clipboard.writeText(ips[0]);$("message").textContent="地址已复制"}));
+    buttons.push(btn("移除",async()=>{
+      if(!confirm("将 "+name+" 移出私有网络？重新入网需要新码。"))return;
+      await api("mesh/devices/"+encodeURIComponent(d.id),"DELETE");
+      await refreshMesh();
+    }));
+    entry(list,name+" · "+(d.online?"在线":"离线")+" · "+(ips.join(" / ")||"暂无地址"),buttons);
+  }
+}
+$("refreshMesh").onclick=()=>refreshMesh().catch(showError);

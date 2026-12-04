@@ -138,6 +138,32 @@ func TestTwoRealMeshNodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log("second daemon restarted with the same identity and restored TSMP and HTTP in both directions without another code")
+	devices, err := provider.ListDevices(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var revokedID string
+	for _, d := range devices {
+		for _, ip := range d.Addresses {
+			if ip == ipB {
+				revokedID = d.ID
+			}
+		}
+	}
+	if len(devices) != 2 || revokedID == "" {
+		t.Fatal("managed device directory did not return both nodes")
+	}
+	if err := provider.RevokeDevice(ctx, revokedID); err != nil {
+		t.Fatal(err)
+	}
+	remain, err := provider.ListDevices(ctx)
+	if err != nil || len(remain) != 1 || remain[0].ID == revokedID {
+		t.Fatal("removed node remained visible or an unrelated node disappeared")
+	}
+	if err := a.verifyRemoved(ctx, ipB); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("removing the managed node stopped new overlay HTTP connections while the application remained running")
 }
 
 type labNode struct {
@@ -314,4 +340,35 @@ func (n *labNode) httpProbe(ctx context.Context, target netip.Addr, wantNode, pa
 		case <-time.After(350 * time.Millisecond):
 		}
 	}
+}
+
+func (n *labNode) verifyRemoved(ctx context.Context, ip netip.Addr) error {
+	wait, cancel := context.WithTimeout(ctx, 22*time.Second)
+	defer cancel()
+	transport := &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "socks5", Host: n.socks}), DisableKeepAlives: true}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 2 * time.Second}
+	raw := "http://" + net.JoinHostPort(ip.String(), testOverlayPort) + "/probe"
+	failures := 0
+	for wait.Err() == nil {
+		r, err := http.NewRequestWithContext(wait, http.MethodPost, raw, strings.NewReader("after-removal"))
+		if err != nil {
+			return err
+		}
+		resp, err := client.Do(r)
+		if err != nil {
+			failures++
+			if failures == 3 {
+				return nil
+			}
+		} else {
+			resp.Body.Close()
+			failures = 0
+		}
+		select {
+		case <-wait.Done():
+		case <-time.After(time.Second):
+		}
+	}
+	return errors.New("new overlay HTTP connections still succeeded after removing the node")
 }
