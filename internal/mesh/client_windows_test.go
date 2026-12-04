@@ -6,6 +6,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/url"
@@ -101,16 +103,56 @@ func TestWindowsInstalledBackendOwnership(t *testing.T) {
 	}
 }
 
+var labWindowsCodeFile = flag.String("sindrelink.lab-code-file", "", "one-time input file for the disposable lab")
+var labWindowsOperatorTemp = flag.String("sindrelink.lab-operator-temp", "", "private writable directory of the temporary lab operator")
+var labWindowsOperatorSID = flag.String("sindrelink.lab-operator-sid", "", "expected standard account SID in the disposable lab")
+
 // This is the same entry point the Windows desktop uses, with a signed backend
 // and a one-time lab code. It is never enabled by the default unit tests.
 func TestWindowsInstalledBackendJoin(t *testing.T) {
-	path := os.Getenv("SINDRELINK_TEST_WINDOWS_CODE_FILE")
+	path := *labWindowsCodeFile
 	if path == "" {
 		t.Skip("real isolated enrollment not configured")
 	}
-	if os.Getenv("SINDRELINK_DISPOSABLE_VM") != "yes" {
-		t.Fatal("the test requires a disposable Windows VM")
+	if *labWindowsOperatorSID == "" {
+		t.Fatal("a disposable standard account is required")
 	}
+	token, err := syscall.OpenCurrentProcessToken()
+	if err != nil {
+		t.Fatal("could not query the test operator token")
+	}
+	defer token.Close()
+	user, err := token.GetTokenUser()
+	if err != nil {
+		t.Fatal("could not query the test operator SID")
+	}
+	sid, err := user.User.Sid.String()
+	if err != nil || sid != *labWindowsOperatorSID {
+		t.Fatal("the test is not running under the temporary standard account")
+	}
+	admins := syscall.NewLazyDLL(filepath.Join(os.Getenv("SystemRoot"), "System32", "shell32.dll")).NewProc("IsUserAnAdmin")
+	if err := admins.Find(); err != nil {
+		t.Fatal("could not verify standard account privileges")
+	}
+	isAdmin, _, _ := admins.Call()
+	if isAdmin != 0 {
+		t.Fatal("enrollment must not require administrator privileges")
+	}
+	// Alternate-credential CI launches do not necessarily inherit a usable
+	// per-user TEMP like a normal Windows desktop session does.
+	if !filepath.IsAbs(*labWindowsOperatorTemp) {
+		t.Fatal("the lab operator requires a private writable temp directory")
+	}
+	t.Setenv("TEMP", *labWindowsOperatorTemp)
+	t.Setenv("TMP", *labWindowsOperatorTemp)
+	probe, err := os.MkdirTemp("", "sindrelink-lab-probe-")
+	if err != nil {
+		t.Fatal("the lab operator cannot create its own temporary directory")
+	}
+	if err := os.Remove(probe); err != nil {
+		t.Fatal("could not remove the lab operator's temporary probe")
+	}
+	t.Log("The installer is already finished; enrollment runs under a separate non-admin account with a writable personal temp directory.")
 	cfg, err := ManagedProfile("")
 	if err != nil {
 		t.Fatal("no managed Windows profile")
@@ -130,9 +172,33 @@ func TestWindowsInstalledBackendJoin(t *testing.T) {
 	if err != nil || len(b) > 16 {
 		t.Fatal("invalid lab code file")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
-	if err := JoinManagedClient(ctx, cfg, strings.TrimSpace(string(b))); err != nil {
-		t.Fatalf("real desktop enrollment failed: %v", err)
+	code := strings.TrimSpace(string(b))
+	if !validCode(code) {
+		t.Fatal("invalid lab invitation")
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
+	defer cancel()
+	// Reject several wrong entries from the same installed device without
+	// rotating the real code or consuming the service's unused registration.
+	attempts := 0
+	for _, wrong := range []string{"000000", "000001", "000002", "000003"} {
+		if wrong == code {
+			continue
+		}
+		if err := JoinManagedClient(ctx, cfg, wrong); !errors.Is(err, ErrCode) {
+			t.Fatalf("wrong numeric code did not produce the expected rejection: %v", err)
+		}
+		attempts++
+		if attempts == 3 {
+			break
+		}
+	}
+	if err := JoinManagedClient(ctx, cfg, code); err != nil {
+		t.Fatalf("real desktop enrollment after the three wrong attempts failed: %v", err)
+	}
+	diag, err := ManagedDiagnostics(ctx, cfg)
+	if err != nil || diag.VirtualIP == "" {
+		t.Fatalf("desktop diagnostics did not report the assigned virtual IP: %v", err)
+	}
+	t.Log("Three wrong numeric entries did not lock the device; its original invitation still worked.")
 }

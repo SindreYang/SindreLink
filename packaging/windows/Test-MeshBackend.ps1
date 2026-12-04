@@ -84,29 +84,7 @@ try {
         throw 'The existing service unexpectedly changed.'
     }
     if ($joinTest) {
-        $env:SINDRELINK_TEST_WINDOWS_CODE_FILE = $LabCodeFile
-        try {
-            go test -count=1 -v ./internal/mesh -run '^TestWindowsInstalledBackendJoin$'
-            if ($LASTEXITCODE -ne 0) { throw 'The installed Windows client did not join with the lab code.' }
-        } finally { Remove-Item Env:SINDRELINK_TEST_WINDOWS_CODE_FILE }
-        $joined = & $exe status --json 2>$null | Out-String | ConvertFrom-Json
-        if ($joined.BackendState -ne 'Running' -or -not $joined.TailscaleIPs) {
-            throw 'The installed client did not receive a virtual IP.'
-        }
-        $joinedIPs = @($joined.TailscaleIPs | Sort-Object) -join ','
-        Restart-Service -Name Tailscale
-        $deadline = [DateTime]::UtcNow.AddSeconds(30)
-        $same = $false
-        do {
-            try {
-                $resumed = & $exe status --json 2>$null | Out-String | ConvertFrom-Json
-                $same = $resumed.BackendState -eq 'Running' -and
-                    (@($resumed.TailscaleIPs | Sort-Object) -join ',') -ceq $joinedIPs
-            } catch { $same = $false }
-            if (-not $same) { Start-Sleep -Seconds 1 }
-        } while (-not $same -and [DateTime]::UtcNow -lt $deadline)
-        if (-not $same) { throw 'The joined service did not recover the same virtual IP after restart.' }
-        Write-Output 'Signed MSI joined with a lab numeric code and recovered the same IP after a service restart.'
+        & (Join-Path $PSScriptRoot 'Test-MeshStandardOperator.ps1') -LabCodeFile $LabCodeFile
     } else {
         Write-Output 'Signed MSI installed on a fresh Windows VM without enrolling; an existing service was left running.'
     }

@@ -6,6 +6,9 @@ on:
       - '.github/workflows/windows-mesh.yml'
       - 'desktop/**'
       - 'internal/mesh/client*.go'
+      - 'cmd/server/mesh*.go'
+      - 'tests/fetch-headscale-fixture.sh'
+      - 'tests/test_windows_mesh_bundle.py'
 
 permissions:
   contents: read
@@ -65,3 +68,93 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exe)) {
             throw 'Windows desktop build failed.'
           }
+      - name: Test and stage one non-release Windows client bundle
+        shell: pwsh
+        env:
+          MSI_URL: https://pkgs.tailscale.com/stable/tailscale-setup-1.104.7-amd64.msi
+          MSI_SHA256: 676B5B32FDD1AEAEE90D8E8F38E222635B216FBDFBF877BF01CB1D7CDA330EC5
+        run: |
+          python -m unittest discover -s tests -p test_windows_mesh_bundle.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Windows bundle tests failed.' }
+          $msi = Join-Path $env:RUNNER_TEMP 'tailscale-bundle-lab.msi'
+          $profile = Join-Path $env:RUNNER_TEMP 'mesh-bundle-profile.json'
+          $bundle = Join-Path $env:RUNNER_TEMP 'sindrelink-lab.zip'
+          Invoke-WebRequest -Uri $env:MSI_URL -OutFile $msi
+          '{"Server":"https://manager.example.invalid","Control":"https://coord.example.invalid"}' | Set-Content -LiteralPath $profile -Encoding utf8NoBOM
+          ./packaging/windows/Install-MeshBackend.ps1 -MsiPath $msi -Sha256 $env:MSI_SHA256 -PilotProfile $profile -CheckOnly
+          python packaging/windows/build_mesh_bundle.py --desktop (Join-Path $env:RUNNER_TEMP 'SindreLinkDesktop.exe') --msi $msi --msi-sha256 $env:MSI_SHA256 --profile $profile --helper packaging/windows/Install-MeshBackend.ps1 --entry packaging/windows/Install-MeshClient.ps1 --output $bundle --git-sha $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Windows bundle staging failed.' }
+      - name: Install the trial bundle on the disposable Windows VM
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Requires a disposable Windows runner.' }
+          $zip = Join-Path $env:RUNNER_TEMP 'sindrelink-lab.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'sindrelink-lab-expanded'
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          $entry = Join-Path $dir 'Install-MeshClient.ps1'
+          $shell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+          $shellVersion = & $shell -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()'
+          if ($LASTEXITCODE -ne 0 -or $shellVersion -notlike '5.1.*') { throw 'Built-in Windows PowerShell 5.1 was not used.' }
+          & $shell -NoLogo -NoProfile -NonInteractive -File $entry -CheckOnly
+          if ($LASTEXITCODE -ne 0) { throw 'PowerShell 5.1 bundle preflight failed.' }
+          $profile = Join-Path $dir 'mesh-profile.json'
+          $expected = Get-Content -LiteralPath (Join-Path $dir 'bundle-manifest.json') -Raw | ConvertFrom-Json -AsHashtable
+          Add-Content -LiteralPath $profile -Value ' '
+          $PSNativeCommandUseErrorActionPreference = $false
+          $rejection = & $shell -NoLogo -NoProfile -NonInteractive -File $entry -CheckOnly 2>&1 | Out-String
+          if ($LASTEXITCODE -eq 0 -or $rejection -notmatch 'checksum mismatch: mesh-profile\.json') {
+            throw 'The installer did not explicitly reject the modified profile.'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+          $installed = $false
+          $root = Join-Path $env:ProgramFiles 'SindreLink'
+          $exe = Join-Path $root 'SindreLinkDesktop.exe'
+          try {
+            & $shell -NoLogo -NoProfile -NonInteractive -File $entry
+            if ($LASTEXITCODE -ne 0) { throw 'PowerShell 5.1 trial bundle installation failed.' }
+            $installed = $true
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash -ne $expected['files']['SindreLinkDesktop.exe']) {
+              throw 'The installed desktop is not the candidate desktop.'
+            }
+            $receipt = Get-Content -LiteralPath (Join-Path $root 'mesh-owner.json') -Raw | ConvertFrom-Json
+            if ($receipt.Server -ne 'https://manager.example.invalid' -or $receipt.Control -ne 'https://coord.example.invalid') {
+              throw 'The installed profile does not match the bundle.'
+            }
+            (Get-Service -Name Tailscale).WaitForStatus('Running', [TimeSpan]::FromSeconds(25))
+            Write-Output 'WINDOWS_TRIAL_BUNDLE_INSTALL_VERIFIED_WITH_POWERSHELL_5_1'
+          } finally {
+            if ($installed) {
+              try {
+                Remove-Item -LiteralPath (Join-Path $root 'mesh-owner.json'), $exe
+                [IO.Directory]::Delete($root, $false)
+              } finally {
+                $msi = Join-Path $dir 'tailscale-amd64.msi'
+                $proc = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList @('/x', ('"{0}"' -f $msi), '/qn', '/norestart') -PassThru -Wait
+                if ($proc.ExitCode -ne 0) { throw "Bundle test cleanup returned $($proc.ExitCode)." }
+              }
+              if (Get-Service -Name Tailscale -ErrorAction SilentlyContinue) { throw 'Test service remained after cleanup.' }
+            }
+          }
+  loopback-lab:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    env:
+      SINDRELINK_DISPOSABLE_VM: 'yes'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify official Headscale binary
+        shell: bash
+        run: bash tests/fetch-headscale-fixture.sh "$(cygpath -u "$RUNNER_TEMP")/headscale"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.12'
+          cache: false
+      - name: Exercise real numeric enrollment on the signed Windows service
+        shell: pwsh
+        env:
+          MSI_URL: https://pkgs.tailscale.com/stable/tailscale-setup-1.104.7-amd64.msi
+          MSI_SHA256: 676B5B32FDD1AEAEE90D8E8F38E222635B216FBDFBF877BF01CB1D7CDA330EC5
+        run: |
+          $msi = Join-Path $env:RUNNER_TEMP 'tailscale-join-lab.msi'
+          Invoke-WebRequest -Uri $env:MSI_URL -OutFile $msi
+          ./packaging/windows/Test-HeadscaleLoopback.ps1 -HeadscalePath (Join-Path $env:RUNNER_TEMP 'headscale') -LabMsiPath $msi -LabMsiSha256 $env:MSI_SHA256

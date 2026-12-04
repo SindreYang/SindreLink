@@ -4,7 +4,9 @@ param(
     [Parameter(Mandatory)][string]$MsiPath,
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$Sha256,
     [switch]$CheckOnly,
-    [string]$PilotProfile
+    [string]$PilotProfile,
+    [string]$DesktopPath,
+    [ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$DesktopSha256
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -43,11 +45,15 @@ if ($publisher -notmatch '^Tailscale Inc\.?$') {
 }
 $profile = $null
 if ($PilotProfile) {
-    $profile = Get-Content -Raw -LiteralPath $PilotProfile | ConvertFrom-Json -AsHashtable
-    if ($profile.Count -ne 2 -or -not $profile.Contains('Server') -or -not $profile.Contains('Control')) {
+    $profile = Get-Content -Raw -LiteralPath $PilotProfile | ConvertFrom-Json
+    if ($profile -isnot [PSCustomObject]) {
         throw 'The pilot profile must contain only Server and Control.'
     }
-    foreach ($address in $profile.Values) {
+    $keys = @($profile.PSObject.Properties.Name)
+    if ($keys.Count -ne 2 -or 'Server' -cnotin $keys -or 'Control' -cnotin $keys) {
+        throw 'The pilot profile must contain only Server and Control.'
+    }
+    foreach ($address in @($profile.Server, $profile.Control)) {
         $u = $null
         if ($address -isnot [string] -or $address -match '\s' -or $address.Contains('?') -or $address.Contains('#') -or
             -not [Uri]::TryCreate($address, [UriKind]::Absolute, [ref]$u) -or
@@ -59,6 +65,17 @@ if ($PilotProfile) {
     # previously created or made writable by someone else.
     if (Test-Path -LiteralPath "$env:ProgramFiles\SindreLink") {
         throw 'Existing SindreLink profile directory; no changes made.'
+    }
+}
+$desktop = $null
+if ([bool]$DesktopPath -ne [bool]$DesktopSha256 -or ($DesktopPath -and $null -eq $profile)) {
+    throw 'A bundled desktop needs its SHA-256 and the preconfigured profile.'
+}
+if ($DesktopPath) {
+    $desktop = (Get-Item -LiteralPath $DesktopPath).FullName
+    if ([IO.Path]::GetExtension($desktop) -ne '.exe' -or
+        (Get-FileHash -Algorithm SHA256 -LiteralPath $desktop).Hash -ne $DesktopSha256) {
+        throw 'SindreLink desktop checksum mismatch.'
     }
 }
 if ($CheckOnly) { return }
@@ -75,17 +92,47 @@ if ($process.ExitCode -eq 3010 -or $process.ExitCode -eq 1641) {
 }
 if ($process.ExitCode -ne 0) { throw "Windows Installer failed ($($process.ExitCode))." }
 
-if ($null -ne $profile) {
-    $cli = Get-Item -LiteralPath "$env:ProgramFiles\Tailscale\tailscale.exe"
-    $daemon = Get-Item -LiteralPath "$env:ProgramFiles\Tailscale\tailscaled.exe"
-    $receipt = [ordered]@{
-        Version = 1
-        Server = $profile.Server
-        Control = $profile.Control
-        CLISHA256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $cli.FullName).Hash
-        ServiceSHA256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $daemon.FullName).Hash
-        ServiceCreated = $daemon.CreationTimeUtc.ToFileTimeUtc().ToString([Globalization.CultureInfo]::InvariantCulture)
+$dir = $null
+try {
+    if ($null -ne $profile) {
+        $cli = Get-Item -LiteralPath "$env:ProgramFiles\Tailscale\tailscale.exe"
+        $daemon = Get-Item -LiteralPath "$env:ProgramFiles\Tailscale\tailscaled.exe"
+        $receipt = [ordered]@{
+            Version = 1
+            Server = $profile.Server
+            Control = $profile.Control
+            CLISHA256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $cli.FullName).Hash
+            ServiceSHA256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $daemon.FullName).Hash
+            ServiceCreated = $daemon.CreationTimeUtc.ToFileTimeUtc().ToString([Globalization.CultureInfo]::InvariantCulture)
+        }
+        $dir = New-Item -ItemType Directory -Path "$env:ProgramFiles\SindreLink"
+        if ($null -ne $desktop) {
+            $installedDesktop = Join-Path $dir.FullName 'SindreLinkDesktop.exe'
+            Copy-Item -LiteralPath $desktop -Destination $installedDesktop
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $installedDesktop).Hash -ne $DesktopSha256) {
+                throw 'Installed SindreLink desktop checksum mismatch.'
+            }
+        }
+        # Write UTF-8 without a BOM on both Windows PowerShell 5.1 and PowerShell 7.
+        $json = $receipt | ConvertTo-Json -Compress
+        [IO.File]::WriteAllText((Join-Path $dir.FullName 'mesh-owner.json'), $json)
     }
-    $dir = New-Item -ItemType Directory -Path "$env:ProgramFiles\SindreLink"
-    $receipt | ConvertTo-Json -Compress | Set-Content -Encoding utf8NoBOM -LiteralPath (Join-Path $dir.FullName 'mesh-owner.json')
+} catch {
+    $installFailure = $_
+    # The verified MSI already installed successfully on a clean host.
+    try {
+        if ($null -ne $dir) {
+            foreach ($name in 'mesh-owner.json','SindreLinkDesktop.exe') {
+                $ownedFile = Join-Path $dir.FullName $name
+                if (Test-Path -LiteralPath $ownedFile) { Remove-Item -LiteralPath $ownedFile }
+            }
+            [IO.Directory]::Delete($dir.FullName, $false)
+        }
+    } finally {
+        $rollback = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList @(
+            '/x', ('"{0}"' -f $msi), '/qn', '/norestart'
+        ) -PassThru -Wait
+        if ($rollback.ExitCode -ne 0) { Write-Warning "Install rollback returned $($rollback.ExitCode)." }
+    }
+    throw $installFailure
 }
