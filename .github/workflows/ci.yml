@@ -1,0 +1,77 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: false
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: go build ./...
+  binaries:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [linux-amd64, linux-arm64, windows-amd64, darwin-arm64, darwin-amd64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: false
+      - shell: bash
+        run: |
+          target="${{ matrix.target }}"
+          export GOOS="${target%-*}" GOARCH="${target#*-}" CGO_ENABLED=0
+          ext=""; if [[ "$GOOS" == windows ]]; then ext=".exe"; fi
+          mkdir -p dist
+          go build -trimpath -o "dist/SindreLinkServer$ext" ./cmd/server
+          go build -trimpath -o "dist/SindreLinkClient$ext" ./cmd/client
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sindrelink-${{ matrix.target }}
+          path: dist/
+  desktop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: false
+      - run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev
+      - working-directory: desktop
+        run: go mod tidy && go build -o ../SindreLinkDesktop .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux-amd64
+          path: SindreLinkDesktop
+  frp-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: false
+      - run: |
+          mkdir -p bin
+          go build -o bin/server ./cmd/server
+          go build -o bin/client ./cmd/client
+          curl --fail --location --retry 3 https://github.com/fatedier/frp/releases/download/v0.65.0/frp_0.65.0_linux_amd64.tar.gz -o /tmp/frp.tgz
+          tar -xzf /tmp/frp.tgz -C bin --strip-components=1
+          LINK_SERVER="$PWD/bin/server" LINK_CLIENT="$PWD/bin/client" FRPS="$PWD/bin/frps" FRPC="$PWD/bin/frpc" python3 tests/frp_e2e.py

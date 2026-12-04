@@ -1,0 +1,1 @@
+{"Key":"REPLACE_WITH_RANDOM_SECRET_AT_LEAST_32_CHARACTERS","Host":"link.example.com","Listen":":8443","FRPPort":7000,"TLSCert":"/etc/sindrelink/fullchain.pem","TLSKey":"/etc/sindrelink/privkey.pem","FRPS":"frps","Caddy":"caddy","Data":"data","MinPort":20000,"MaxPort":29999}
