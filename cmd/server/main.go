@@ -3,10 +3,11 @@ package main
 import(
  "context";"crypto/tls";"embed";"encoding/json";"errors";"flag";"fmt";"io/fs";"log";"net";"net/http";"os";"os/signal";"path/filepath";"strings";"sync";"time";"sort"
  l "github.com/SindreYang/SindreLink/internal/link"
+ "github.com/SindreYang/SindreLink/internal/mesh"
 )
 //go:embed web/*
 var assets embed.FS
-type app struct{ mu sync.Mutex; cfg l.ServerConfig; state l.State; sessions map[string]time.Time; caddy l.Process; ctx context.Context }
+type app struct{ mu sync.Mutex; cfg l.ServerConfig; state l.State; sessions map[string]time.Time; caddy l.Process; ctx context.Context; mesh *meshEnrollment }
 func send(w http.ResponseWriter,v any){w.Header().Set("Content-Type","application/json");w.Header().Set("Cache-Control","no-store");json.NewEncoder(w).Encode(v)}
 func fail(w http.ResponseWriter,e error){http.Error(w,e.Error(),400)}
 func decode(w http.ResponseWriter,r *http.Request,v any)error{return json.NewDecoder(http.MaxBytesReader(w,r.Body,1<<20)).Decode(v)}
@@ -91,6 +92,10 @@ func main(){
  if _,e:=tls.LoadX509KeyPair(c.TLSCert,c.TLSKey);e!=nil{log.Fatal(e)}
  ctx,cancel:=signal.NotifyContext(context.Background(),os.Interrupt);defer cancel()
  a:=&app{cfg:c,state:l.NewState(),sessions:map[string]time.Time{},ctx:ctx}
+ if origin,key:=os.Getenv("SINDRELINK_MESH_ORIGIN"),os.Getenv("SINDRELINK_MESH_API_KEY");origin!=""||key!=""{
+  provider,err:=mesh.NewHeadscale(origin,key,nil);if err!=nil{log.Fatal(err)}
+  a.mesh=&meshEnrollment{invites:mesh.NewInvites(),provider:provider}
+ }
  if e:=l.Read(filepath.Join(c.Data,"state.json"),&a.state);e!=nil&&!os.IsNotExist(e){log.Fatal(e)}
  if a.state.Devices==nil||a.state.Tunnels==nil||a.state.Sites==nil{log.Fatal("invalid state")}
  pluginPath:="/"+l.Secret(c.Key,"plugin")
@@ -99,7 +104,7 @@ func main(){
  fp:=filepath.Join(c.Data,"frps.json");if e=l.Save(fp,l.FRPS(c,pluginPath));e!=nil{log.Fatal(e)}
  var frp l.Process;if e=frp.Start(ctx,c.FRPS,"-c",fp);e!=nil{log.Fatal(e)};defer frp.Stop()
  if e=a.applySites(a.state);e!=nil{log.Print("website startup:",e)};defer a.caddy.Stop()
- mux:=http.NewServeMux();mux.HandleFunc("/api/",a.api);web,_:=fs.Sub(assets,"web");mux.Handle("/",http.FileServer(http.FS(web)))
+ mux:=http.NewServeMux();mux.HandleFunc("/api/",a.api);mux.HandleFunc("/api/mesh/",a.meshAPI);web,_:=fs.Sub(assets,"web");mux.Handle("/",http.FileServer(http.FS(web)))
  srv:=&http.Server{Addr:c.Listen,Handler:http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){w.Header().Set("X-Content-Type-Options","nosniff");w.Header().Set("X-Frame-Options","DENY");w.Header().Set("Referrer-Policy","no-referrer");w.Header().Set("Content-Security-Policy","default-src 'self'; frame-ancestors 'none'");mux.ServeHTTP(w,r)}),ReadHeaderTimeout:5*time.Second,ReadTimeout:15*time.Second,WriteTimeout:30*time.Second,MaxHeaderBytes:16384}
  go func(){<-ctx.Done();srv.Close()}()
  go func(){t:=time.NewTicker(5*time.Second);defer t.Stop();for{select{case<-ctx.Done():return;case<-t.C:if !frp.Running(){if e:=frp.Start(ctx,c.FRPS,"-c",fp);e!=nil{log.Print(e)}}}}}()

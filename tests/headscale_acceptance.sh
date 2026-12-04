@@ -61,4 +61,4 @@ done
 if [[ -z $ready ]]; then tail -30 "$d/headscale.log"; exit 1; fi
 "$bin" --config "$d/config.yaml" apikeys create --expiration 5m -o json | python -c 'import json,sys;k=json.load(sys.stdin);assert isinstance(k,str);print(k)' >"$d/api-key"
 cd "$repo"
-SINDRELINK_TEST_HEADSCALE_ORIGIN="https://127.0.0.1:$port" SINDRELINK_TEST_HEADSCALE_CA="$d/cert.pem" SINDRELINK_TEST_HEADSCALE_KEY_FILE="$d/api-key" go test -race -count=1 -v ./internal/mesh -run '^TestHeadscaleReal$'
+SINDRELINK_TEST_HEADSCALE_ORIGIN="https://127.0.0.1:$port" SINDRELINK_TEST_HEADSCALE_CA="$d/cert.pem" SINDRELINK_TEST_HEADSCALE_KEY_FILE="$d/api-key" go test -race -count=1 -v ./internal/mesh ./cmd/server -run '^(TestHeadscaleReal|TestMeshRealHTTP)$'

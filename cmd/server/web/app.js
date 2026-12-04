@@ -18,9 +18,24 @@ $("siteList").replaceChildren();for(const s of sites)entry($("siteList"),s.Domai
 }
 $("loginform").onsubmit=async e=>{e.preventDefault();try{await api("login","POST",{Key:$("key").value});$("key").value="";await refresh();$("message").textContent=""}catch(e){showError(e)}};
 $("logout").onclick=async()=>{await api("logout","POST",{});location.reload()};
-document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>["devices","tunnels","sites","diagnostics","settings"].forEach(id=>$(id).hidden=id!==b.dataset.tab));
+document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{
+  for(const id of ["devices","tunnels","sites","diagnostics","settings"])$(id).hidden=id!==b.dataset.tab;
+  if(b.dataset.tab==="settings")api("mesh/status").then(s=>{$("meshSettings").hidden=!s.enabled}).catch(showError);
+});
 for(const [id,path] of [["tunnelForm","tunnel"],["siteForm","site"]]){$(id).onsubmit=async e=>{e.preventDefault();try{const f=e.currentTarget;const o=Object.fromEntries(new FormData(f));o.Enabled=f.elements.Enabled.checked;if(path==="tunnel"){o.LocalPort=Number(o.LocalPort);o.Port=Number(o.Port);if(["tcp","udp"].includes(o.Mode)){o.Visitor="";if(!confirm("将服务暴露到公网？"))return}}await api(path,"POST",o);f.reset();await refresh();$("message").textContent=""}catch(e){showError(e)}}}
 $("backup").onclick=async()=>{try{const b=new Blob([JSON.stringify(await api("backup"),null,2)],{type:"application/json"});const u=URL.createObjectURL(b);const a=node("a","");a.href=u;a.download="sindrelink-backup.json";a.click();URL.revokeObjectURL(u)}catch(e){showError(e)}};
 refresh().catch(()=>{});setInterval(()=>{if(!$("dashboard").hidden)refresh().catch(showError)},5000);
 
 $("restore").onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>1048576)throw Error("配置过大");if(!confirm("替换全部穿透和网站配置？"))return;await api("restore","POST",JSON.parse(await f.text()));await refresh()}catch(e){showError(e)}finally{e.target.value=""}};
+let meshCodeTimer;
+$("meshInvite").onclick=async()=>{
+  const b=$("meshInvite"), output=$("meshCode");
+  b.disabled=true;
+  try{
+    const {code,expires}=await api("mesh/invite","POST",{});
+    const until=Date.parse(expires);
+    output.textContent=code+"（"+new Date(until).toLocaleTimeString()+" 到期）";
+    clearTimeout(meshCodeTimer);
+    meshCodeTimer=setTimeout(()=>{output.textContent="入网码已到期"},Math.max(0,until-Date.now()));
+  }catch(e){showError(e)}finally{b.disabled=false}
+};
