@@ -13,7 +13,8 @@ MSI = "tailscale-amd64.msi"
 PROFILE = "mesh-profile.json"
 HELPER = "Install-MeshBackend.ps1"
 MANIFEST = "bundle-manifest.json"
-FILES = (DESKTOP, MSI, PROFILE, HELPER)
+ENTRY = "Install-MeshClient.ps1"
+FILES = (DESKTOP, MSI, PROFILE, HELPER, ENTRY)
 
 
 def sha(stream):
@@ -77,7 +78,7 @@ def verify_bundle(path, commit):
     return manifest
 
 
-def build_bundle(desktop, msi, expected_msi_sha, profile, helper, output, commit):
+def build_bundle(desktop, msi, expected_msi_sha, profile, helper, entry, output, commit):
     if not re.fullmatch("[0-9a-f]{40}", commit):
         raise ValueError("full candidate Git SHA is required")
     validate_desktop(desktop)
@@ -86,13 +87,13 @@ def build_bundle(desktop, msi, expected_msi_sha, profile, helper, output, commit
     config = validate_profile(profile)
     manifest = {"schema": 1, "git_sha": commit, "files": {
         DESKTOP: file_sha(desktop), MSI: expected_msi_sha.lower(),
-        PROFILE: hashlib.sha256(config).hexdigest(), HELPER: file_sha(helper),
+        PROFILE: hashlib.sha256(config).hexdigest(), HELPER: file_sha(helper), ENTRY: file_sha(entry),
     }}
     # Exclusive creation avoids overwriting an older candidate.
     with output.open("xb") as target:
         try:
             with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
-                for path, name in ((desktop, DESKTOP), (msi, MSI), (helper, HELPER)):
+                for path, name in ((desktop, DESKTOP), (msi, MSI), (helper, HELPER), (entry, ENTRY)):
                     archive.write(path, name)
                 archive.writestr(PROFILE, config)
                 archive.writestr(MANIFEST, json.dumps(manifest, sort_keys=True) + "\n")
@@ -107,12 +108,12 @@ def build_bundle(desktop, msi, expected_msi_sha, profile, helper, output, commit
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("desktop", "msi", "profile", "helper", "output"):
+    for key in ("desktop", "msi", "profile", "helper", "entry", "output"):
         parser.add_argument("--" + key, type=Path, required=True)
     parser.add_argument("--msi-sha256", required=True)
     parser.add_argument("--git-sha", required=True)
     args = parser.parse_args()
-    build_bundle(args.desktop, args.msi, args.msi_sha256, args.profile, args.helper, args.output, args.git_sha)
+    build_bundle(args.desktop, args.msi, args.msi_sha256, args.profile, args.helper, args.entry, args.output, args.git_sha)
     print("WINDOWS_TRIAL_BUNDLE_VERIFIED SHA256=" + file_sha(args.output))
 
 

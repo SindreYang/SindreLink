@@ -82,8 +82,56 @@ jobs:
           Invoke-WebRequest -Uri $env:MSI_URL -OutFile $msi
           '{"Server":"https://manager.example.invalid","Control":"https://coord.example.invalid"}' | Set-Content -LiteralPath $profile -Encoding utf8NoBOM
           ./packaging/windows/Install-MeshBackend.ps1 -MsiPath $msi -Sha256 $env:MSI_SHA256 -PilotProfile $profile -CheckOnly
-          python packaging/windows/build_mesh_bundle.py --desktop (Join-Path $env:RUNNER_TEMP 'SindreLinkDesktop.exe') --msi $msi --msi-sha256 $env:MSI_SHA256 --profile $profile --helper packaging/windows/Install-MeshBackend.ps1 --output $bundle --git-sha $env:GITHUB_SHA
+          python packaging/windows/build_mesh_bundle.py --desktop (Join-Path $env:RUNNER_TEMP 'SindreLinkDesktop.exe') --msi $msi --msi-sha256 $env:MSI_SHA256 --profile $profile --helper packaging/windows/Install-MeshBackend.ps1 --entry packaging/windows/Install-MeshClient.ps1 --output $bundle --git-sha $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'Windows bundle staging failed.' }
+      - name: Install the trial bundle on the disposable Windows VM
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Requires a disposable Windows runner.' }
+          $zip = Join-Path $env:RUNNER_TEMP 'sindrelink-lab.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'sindrelink-lab-expanded'
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          $entry = Join-Path $dir 'Install-MeshClient.ps1'
+          & $entry -CheckOnly
+          $profile = Join-Path $dir 'mesh-profile.json'
+          $expected = Get-Content -LiteralPath (Join-Path $dir 'bundle-manifest.json') -Raw | ConvertFrom-Json -AsHashtable
+          Add-Content -LiteralPath $profile -Value ' '
+          $rejected = $false
+          try { & $entry -CheckOnly }
+          catch {
+            if ($_.Exception.Message -ne 'SindreLink bundle checksum mismatch: mesh-profile.json') { throw }
+            $rejected = $true
+          }
+          if (-not $rejected) { throw 'The installer accepted a modified profile.' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+          $installed = $false
+          $root = Join-Path $env:ProgramFiles 'SindreLink'
+          $exe = Join-Path $root 'SindreLinkDesktop.exe'
+          try {
+            & $entry
+            $installed = $true
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash -ne $expected['files']['SindreLinkDesktop.exe']) {
+              throw 'The installed desktop is not the candidate desktop.'
+            }
+            $receipt = Get-Content -LiteralPath (Join-Path $root 'mesh-owner.json') -Raw | ConvertFrom-Json
+            if ($receipt.Server -ne 'https://manager.example.invalid' -or $receipt.Control -ne 'https://coord.example.invalid') {
+              throw 'The installed profile does not match the bundle.'
+            }
+            (Get-Service -Name Tailscale).WaitForStatus('Running', [TimeSpan]::FromSeconds(25))
+            Write-Output 'WINDOWS_TRIAL_BUNDLE_INSTALL_VERIFIED'
+          } finally {
+            if ($installed) {
+              try {
+                Remove-Item -LiteralPath (Join-Path $root 'mesh-owner.json'), $exe
+                [IO.Directory]::Delete($root, $false)
+              } finally {
+                $msi = Join-Path $dir 'tailscale-amd64.msi'
+                $proc = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList @('/x', ('"{0}"' -f $msi), '/qn', '/norestart') -PassThru -Wait
+                if ($proc.ExitCode -ne 0) { throw "Bundle test cleanup returned $($proc.ExitCode)." }
+              }
+              if (Get-Service -Name Tailscale -ErrorAction SilentlyContinue) { throw 'Test service remained after cleanup.' }
+            }
+          }
   loopback-lab:
     runs-on: windows-2025
     timeout-minutes: 18

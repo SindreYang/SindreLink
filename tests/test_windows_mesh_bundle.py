@@ -24,11 +24,13 @@ class WindowsMeshBundleTest(unittest.TestCase):
         self.profile.write_text('{"Server":"https://manager.example.invalid","Control":"https://coord.example.invalid:8443/"}')
         self.helper = self.root / "helper.ps1"
         self.helper.write_text("# lab helper")
+        self.entry = self.root / "entry.ps1"
+        self.entry.write_text("# lab entry")
         self.output = self.root / "staged.zip"
         self.commit = "f" * 40
 
     def build(self):
-        return bundle.build_bundle(self.desktop, self.msi, self.checksum, self.profile, self.helper, self.output, self.commit)
+        return bundle.build_bundle(self.desktop, self.msi, self.checksum, self.profile, self.helper, self.entry, self.output, self.commit)
 
     def test_roundtrip_and_no_overwrite(self):
         original = self.build()
