@@ -84,6 +84,26 @@ jobs:
           ./packaging/windows/Install-MeshBackend.ps1 -MsiPath $msi -Sha256 $env:MSI_SHA256 -PilotProfile $profile -CheckOnly
           python packaging/windows/build_mesh_bundle.py --desktop (Join-Path $env:RUNNER_TEMP 'SindreLinkDesktop.exe') --msi $msi --msi-sha256 $env:MSI_SHA256 --profile $profile --helper packaging/windows/Install-MeshBackend.ps1 --entry packaging/windows/Install-MeshClient.ps1 --output $bundle --git-sha $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'Windows bundle staging failed.' }
+      - name: Compile the single-file Windows setup candidate
+        working-directory: packaging/windows/bootstrap
+        shell: pwsh
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          $bundle = Join-Path $env:RUNNER_TEMP 'sindrelink-lab.zip'
+          $setup = Join-Path $env:RUNNER_TEMP 'SindreLinkSetup.exe'
+          try {
+            Copy-Item -LiteralPath $bundle -Destination payload.zip
+            windres -F pe-x86-64 -O coff -i setup.rc -o setup_windows_amd64.syso
+            if ($LASTEXITCODE -ne 0) { throw 'Setup UAC manifest build failed.' }
+            go test -tags=sindrelink_setup .
+            if ($LASTEXITCODE -ne 0) { throw 'Setup bundle extraction tests failed.' }
+            go build -tags=sindrelink_setup -trimpath -ldflags=-H=windowsgui -o $setup .
+            if ($LASTEXITCODE -ne 0) { throw 'Setup executable build failed.' }
+            Write-Output "WINDOWS_MESH_SETUP_CANDIDATE_SHA256=$((Get-FileHash -Algorithm SHA256 -LiteralPath $setup).Hash)"
+          } finally {
+            Remove-Item -LiteralPath payload.zip, setup_windows_amd64.syso -ErrorAction SilentlyContinue
+          }
       - name: Install the trial bundle on the disposable Windows VM
         shell: pwsh
         run: |
@@ -110,8 +130,12 @@ jobs:
           $root = Join-Path $env:ProgramFiles 'SindreLink'
           $exe = Join-Path $root 'SindreLinkDesktop.exe'
           try {
-            & $shell -NoLogo -NoProfile -NonInteractive -File $entry
-            if ($LASTEXITCODE -ne 0) { throw 'PowerShell 5.1 trial bundle installation failed.' }
+            $setup = Join-Path $env:RUNNER_TEMP 'SindreLinkSetup.exe'
+            $probe = Start-Process -FilePath $setup -ArgumentList '--quiet', '--check-only' -PassThru -Wait
+            if ($probe.ExitCode -ne 0) { throw 'Setup EXE check-only failed.' }
+            if (Test-Path -LiteralPath $root) { throw 'Setup EXE check-only modified Program Files.' }
+            $install = Start-Process -FilePath $setup -ArgumentList '--quiet' -PassThru -Wait
+            if ($install.ExitCode -ne 0) { throw 'Single-file trial setup installation failed.' }
             $installed = $true
             if ((Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash -ne $expected['files']['SindreLinkDesktop.exe']) {
               throw 'The installed desktop is not the candidate desktop.'
@@ -121,7 +145,10 @@ jobs:
               throw 'The installed profile does not match the bundle.'
             }
             (Get-Service -Name Tailscale).WaitForStatus('Running', [TimeSpan]::FromSeconds(25))
-            Write-Output 'WINDOWS_TRIAL_BUNDLE_INSTALL_VERIFIED_WITH_POWERSHELL_5_1'
+            if (Get-ChildItem -LiteralPath $env:ProgramFiles -Directory -Force -Filter '.SindreLink-Setup-*') {
+              throw 'Setup did not clean up its protected staging directory.'
+            }
+            Write-Output 'WINDOWS_SINGLE_FILE_SETUP_INSTALL_VERIFIED'
           } finally {
             if ($installed) {
               try {
