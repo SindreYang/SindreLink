@@ -74,7 +74,7 @@ Windows 桌面试验入口只对明确设置的干净安装启用。内部安装
 
 双节点专项另跑一次中转对照，仅对子进程禁用 UDP；要求双向真实 HTTP 成功，并使用桌面相同的分类逻辑核对双方各有一条活跃中转、没有直连。这个隔离结果不替代两张独立网络上的自动回退验收。
 
-Windows CI 的 `loopback-lab` 试验只在 GitHub 托管的一次性 Windows 运行器导入经校验的临时 WSL 环境，在环回启动官方 Headscale，并由 Windows 用专用证书核对 HTTPS。此探针不安装 VPN，不改系统信任、DNS 或防火墙，也不提交数字码；通过仅证明可接上后续 Windows 真入网验收。
+Windows CI 的 `loopback-lab` 试验只在 GitHub 托管的一次性 Windows 运行器导入经校验的临时 WSL 环境，在环回启动官方 Headscale，并由 Windows 用专用证书核对 HTTPS。最初仅做的 HTTPS 探针不安装 VPN、不提交数字码；后续真入网回归见下节。
 
 ### Windows 隔离输码回归
 
@@ -83,3 +83,9 @@ GitHub 托管的临时 Windows VM 启动环回 Headscale 和真实管理入网�
 服务重启后必须恢复相同虚拟 IP，Headscale 必须记录该节点。实验仅添加
 并清理本次生成的测试证书，不能在用户机器上运行；不代表普通用户实际
 安装整包、整机重启、跨两网直连或自动中转已验收。
+
+### Windows 客户端包预检
+
+Windows CI 先把桌面程序、签名后端 MSI、无凭据的预配置地址和安装脚本
+组装成一份测试 ZIP，并校验每个文件的 SHA-256 与候选 Git SHA。
+这一步不安装、不上传制品，不等同于最终的一键安装包。

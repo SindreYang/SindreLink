@@ -8,6 +8,7 @@ on:
       - 'internal/mesh/client*.go'
       - 'cmd/server/mesh*.go'
       - 'tests/fetch-headscale-fixture.sh'
+      - 'tests/test_windows_mesh_bundle.py'
 
 permissions:
   contents: read
@@ -67,6 +68,22 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exe)) {
             throw 'Windows desktop build failed.'
           }
+      - name: Test and stage one non-release Windows client bundle
+        shell: pwsh
+        env:
+          MSI_URL: https://pkgs.tailscale.com/stable/tailscale-setup-1.104.7-amd64.msi
+          MSI_SHA256: 676B5B32FDD1AEAEE90D8E8F38E222635B216FBDFBF877BF01CB1D7CDA330EC5
+        run: |
+          python -m unittest discover -s tests -p test_windows_mesh_bundle.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Windows bundle tests failed.' }
+          $msi = Join-Path $env:RUNNER_TEMP 'tailscale-bundle-lab.msi'
+          $profile = Join-Path $env:RUNNER_TEMP 'mesh-bundle-profile.json'
+          $bundle = Join-Path $env:RUNNER_TEMP 'sindrelink-lab.zip'
+          Invoke-WebRequest -Uri $env:MSI_URL -OutFile $msi
+          '{"Server":"https://manager.example.invalid","Control":"https://coord.example.invalid"}' | Set-Content -LiteralPath $profile -Encoding utf8NoBOM
+          ./packaging/windows/Install-MeshBackend.ps1 -MsiPath $msi -Sha256 $env:MSI_SHA256 -PilotProfile $profile -CheckOnly
+          python packaging/windows/build_mesh_bundle.py --desktop (Join-Path $env:RUNNER_TEMP 'SindreLinkDesktop.exe') --msi $msi --msi-sha256 $env:MSI_SHA256 --profile $profile --helper packaging/windows/Install-MeshBackend.ps1 --output $bundle --git-sha $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Windows bundle staging failed.' }
   loopback-lab:
     runs-on: windows-2025
     timeout-minutes: 18
