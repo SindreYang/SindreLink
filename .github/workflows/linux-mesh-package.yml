@@ -1,0 +1,20 @@
+name: Linux mesh package layout
+on:
+  pull_request:
+    paths:
+      - 'packaging/linux/**'
+      - '.github/workflows/linux-mesh-package.yml'
+      - 'internal/mesh/client_linux.go'
+      - 'desktop/mesh.go'
+
+permissions:
+  contents: read
+
+jobs:
+  layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check package permissions, configuration and systemd paths
+        run: bash packaging/linux/test-deb.sh

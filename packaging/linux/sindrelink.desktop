@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=SindreLink
+Comment=Join a managed private network
+Exec=/usr/lib/sindrelink/SindreLinkDesktop
+Categories=Network;
+Terminal=false
