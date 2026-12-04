@@ -27,11 +27,17 @@ fi
 d=$(mktemp -d)
 dummy=
 installed=
+dropin=/run/systemd/system/sindrelink-mesh.service.d/99-sindrelink-ci-ca.conf
+ci_ca=
 cleanup(){
   if [[ -n $dummy ]]; then kill "$dummy" 2>/dev/null || true; wait "$dummy" || true; fi
   if [[ -n $installed ]]; then
     sudo journalctl --unit="$unit" --no-pager -n 40 || true
     sudo dpkg --remove sindrelink-mesh || true
+  fi
+  if [[ -n $ci_ca ]]; then
+    sudo rm -f -- "$dropin"
+    sudo systemctl daemon-reload
   fi
   rm -rf -- "$d"
 }
@@ -59,6 +65,17 @@ kill "$dummy"
 wait "$dummy" || true
 dummy=
 
+if [[ -n ${SINDRELINK_TEST_HEADSCALE_ORIGIN:-} ]]; then
+  test -f "$SINDRELINK_TEST_HEADSCALE_CA"
+  test ! -e "$dropin"
+  chmod 0755 "$d"
+  ci_ca=$d/lab-ca.pem
+  install -m 0644 "$SINDRELINK_TEST_HEADSCALE_CA" "$ci_ca"
+  sudo install -d -m 0755 "$(dirname "$dropin")"
+  printf '[Service]\nEnvironment=SSL_CERT_FILE=%s\n' "$ci_ca" | sudo tee "$dropin" >/dev/null
+  sudo systemctl daemon-reload
+fi
+
 sudo systemctl enable --now "$unit"
 systemctl is-enabled --quiet "$unit"
 systemctl is-active --quiet "$unit"
@@ -78,11 +95,28 @@ assert not status.get("TailscaleIPs"), "test node unexpectedly joined a network"
 PY
 }
 probe
+joined_ip=
+if [[ -n $ci_ca ]]; then
+  SSL_CERT_FILE="$ci_ca" SINDRELINK_TEST_INSTALLED_JOIN=yes go test -count=1 -v ./cmd/server -run '^TestInstalledLinuxMeshJoin$'
+  joined_ip=$(/usr/lib/sindrelink/tailscale --socket="$socket" ip -4)
+  [[ $joined_ip == 100.64.0.* ]]
+fi
 main=$(systemctl show "$unit" --property=MainPID --value)
 sudo systemctl restart "$unit"
 systemctl is-active --quiet "$unit"
 [[ $(systemctl show "$unit" --property=MainPID --value) != "$main" ]]
-probe
+if [[ -z $joined_ip ]]; then
+  probe
+else
+  rejoined_ip=
+  for ((i=0;i<35;i++)); do
+    rejoined_ip=$(/usr/lib/sindrelink/tailscale --socket="$socket" ip -4 2>/dev/null || true)
+    if [[ $rejoined_ip == "$joined_ip" ]]; then break; fi
+    sleep 1
+  done
+  [[ $rejoined_ip == "$joined_ip" ]]
+  echo 'Installed service resumed with the same virtual IP, without another code.'
+fi
 
 # Verify package removal stops and disables the dedicated unit.
 sudo dpkg --remove sindrelink-mesh

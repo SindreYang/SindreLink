@@ -65,7 +65,7 @@ func (managedDaemon) join(ctx context.Context, control, key string) error {
 	}
 	// Put only the file path in argv. The registration token is never printed.
 	cmd := exec.CommandContext(ctx, meshCLI, "--socket="+meshSocket, "up", "--login-server="+control,
-		"--auth-key=file:"+path, "--accept-dns=false", "--accept-routes=false", "--timeout=25s")
+		"--auth-key=file:"+path, "--accept-dns=false", "--accept-routes=false", "--netfilter-mode=off", "--timeout=25s")
 	if cmd.Run() != nil {
 		return ErrExchange
 	}

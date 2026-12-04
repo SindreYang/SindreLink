@@ -6,6 +6,8 @@ on:
       - '.github/workflows/linux-mesh-package.yml'
       - 'internal/mesh/client_linux.go'
       - 'desktop/mesh.go'
+      - 'cmd/server/mesh_installed_linux_test.go'
+      - 'tests/headscale_acceptance.sh'
 
 permissions:
   contents: read
@@ -34,6 +36,13 @@ jobs:
         run: go build -mod=mod -o "$RUNNER_TEMP/SindreLinkDesktop" .
       - name: Compile pinned official lab clients
         run: GOBIN="$RUNNER_TEMP" go install tailscale.com/cmd/tailscale@v1.80.3 tailscale.com/cmd/tailscaled@v1.80.3
+      - name: Verify official Headscale fixture
+        env:
+          URL: https://github.com/juanfont/headscale/releases/download/v0.29.7/headscale_0.29.7_linux_amd64
+        run: |
+          curl -fsSL --retry 2 "$URL" -o "$RUNNER_TEMP/headscale"
+          echo "e827fc9b12d958bc95b081c4401dd63f8e0471d025b45b508535a920532150a8  $RUNNER_TEMP/headscale" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/headscale"
       - name: Assemble package and exercise service lifecycle
         env:
           SINDRELINK_DISPOSABLE_VM: 'yes'
@@ -41,4 +50,4 @@ jobs:
           printf '{"Server":"https://manager.example.invalid","Control":"https://control.example.invalid"}\n' > "$RUNNER_TEMP/profile.json"
           bash packaging/linux/build-deb.sh 0.0.1 "$RUNNER_TEMP/profile.json" "$(id -un)" \
             "$RUNNER_TEMP/SindreLinkDesktop" "$RUNNER_TEMP/tailscale" "$RUNNER_TEMP/tailscaled" "$RUNNER_TEMP/sindrelink.deb"
-          bash packaging/linux/test-install.sh "$RUNNER_TEMP/sindrelink.deb"
+          HEADSCALE_BINARY="$RUNNER_TEMP/headscale" SINDRELINK_TEST_INSTALLED_PACKAGE="$RUNNER_TEMP/sindrelink.deb" bash tests/headscale_acceptance.sh
