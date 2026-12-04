@@ -18,12 +18,44 @@ jobs:
       SINDRELINK_DISPOSABLE_VM: 'yes'
     steps:
       - uses: actions/checkout@v4
+      - name: Parse PowerShell acceptance scripts
+        shell: pwsh
+        run: |
+          Get-ChildItem packaging/windows/*.ps1 | ForEach-Object {
+            $tokens = $null
+            $errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors) { throw ($errors | Out-String) }
+          }
       - name: Verify official test installer and exercise clean-host guard
         shell: pwsh
         env:
-          MSI_URL: https://pkgs.tailscale.com/stable/tailscale-setup-1.80.3-amd64.msi
+          MSI_URL: https://pkgs.tailscale.com/stable/tailscale-setup-1.104.7-amd64.msi
+          # Registry-published hash for the x64 WiX package, pinned alongside the URL.
+          MSI_SHA256: 676B5B32FDD1AEAEE90D8E8F38E222635B216FBDFBF877BF01CB1D7CDA330EC5
         run: |
           $msi = Join-Path $env:RUNNER_TEMP 'tailscale-lab.msi'
-          $checksum = (Invoke-RestMethod -Uri ($env:MSI_URL + '.sha256')).ToString().Trim().Split()[0]
           Invoke-WebRequest -Uri $env:MSI_URL -OutFile $msi
-          ./packaging/windows/Test-MeshBackend.ps1 -MsiPath $msi -Sha256 $checksum
+          ./packaging/windows/Test-MeshBackend.ps1 -MsiPath $msi -Sha256 $env:MSI_SHA256
+  desktop:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.12'
+          cache: false
+      - name: Compile the native Windows desktop application
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          gcc --version
+          if ($LASTEXITCODE -ne 0) { throw 'Windows GCC is unavailable.' }
+          $exe = Join-Path $env:RUNNER_TEMP 'SindreLinkDesktop.exe'
+          go build -mod=mod -ldflags=-H=windowsgui -o $exe .
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exe)) {
+            throw 'Windows desktop build failed.'
+          }

@@ -63,3 +63,5 @@ Linux 安装专项在一次性 Ubuntu VM 构建真实桌面和官方测试客户
 ## Windows 后台安装试验
 
 Windows 专项先在一次性 VM 验证签名的官方 AMD64 MSI、拒绝错误校验值、后台能启动但不自动入网，以及重试安装不会接管或重启已有的 Tailscale 服务。测试版本仅用于隔离验证，不是发布依赖选择。下一阶段再衔接 SindreLink 桌面和数字码；没有任何 Windows 用户机器安装或组网动作。
+
+Windows 试验夹具固定用官方 1.104.7 x64 MSI，SHA-256 取自 [WinGet x64 MSI 清单](https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/t/Tailscale/Tailscale/1.104.7/Tailscale.Tailscale.installer.yaml)，另校验有效的发布者签名；不依赖临时获取校验文件。另有原生 Windows 桌面构建验收，构建通过不代表数字码或安装一体化已通过。
