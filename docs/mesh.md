@@ -67,3 +67,5 @@ Windows 专项先在一次性 VM 验证签名的官方 AMD64 MSI、拒绝错误�
 Windows 试验夹具固定用官方 1.104.7 x64 MSI，SHA-256 取自 [WinGet x64 MSI 清单](https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/t/Tailscale/Tailscale/1.104.7/Tailscale.Tailscale.installer.yaml)，另校验有效的发布者签名；不依赖临时获取校验文件。另有原生 Windows 桌面构建验收，构建通过不代表数字码或安装一体化已通过。
 
 Windows 桌面试验入口只对明确设置的干净安装启用。内部安装器在 Program Files 写入专属记录，固定管理端、协调服务器和刚安装的官方程序校验信息；缺记录、配置不匹配或二进制变化时不接管服务，也不消耗数字码。仅复用官方后台，不修改已有用户的配置。当前装包与入网仍是试验流程，不是公开的一体化安装包。
+
+内部 Windows 真入网验收可在一次性 VM 给 `Test-MeshBackend.ps1` 同时传入 `-LabProfile` 和 `-LabCodeFile`。两个地址必须为 VM 内可达的 `https://127.0.0.1:<端口>`，并由实验环境提供受信证书和独立后端；不修改生产信任、DNS 或防火墙。码由实验管理页生成后放入受保护的临时文件，不打印。脚本调用真实桌面入网逻辑，再检查后台重启后仍保留同一虚拟 IP。默认 CI 不提供实验端点，只跑签名安装和归属检查；真入网分支没有运行时不得记为通过。
