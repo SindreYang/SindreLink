@@ -5,6 +5,7 @@ on:
       - 'internal/mesh/**'
       - 'cmd/server/mesh_*.go'
       - 'tests/headscale_acceptance.sh'
+      - 'tests/fetch-headscale-fixture.sh'
       - '.github/workflows/headscale.yml'
 
 permissions:
@@ -20,13 +21,8 @@ jobs:
         with:
           go-version: '1.23.12'
           cache: false
-      - name: Verify official Headscale v0.29.7
-        env:
-          URL: https://github.com/juanfont/headscale/releases/download/v0.29.7/headscale_0.29.7_linux_amd64
-        run: |
-          curl -fsSL --retry 2 "$URL" -o "$RUNNER_TEMP/headscale"
-          echo "e827fc9b12d958bc95b081c4401dd63f8e0471d025b45b508535a920532150a8  $RUNNER_TEMP/headscale" | sha256sum --check
-          chmod +x "$RUNNER_TEMP/headscale"
+      - name: Verify pinned official Headscale fixture
+        run: bash tests/fetch-headscale-fixture.sh "$RUNNER_TEMP/headscale"
       - name: Verify real key exchange over HTTPS
         run: HEADSCALE_BINARY="$RUNNER_TEMP/headscale" bash tests/headscale_acceptance.sh
   dataplane:
@@ -41,13 +37,8 @@ jobs:
       - name: Build pinned official Tailscale clients for isolated tests
         run: |
           GOBIN="$RUNNER_TEMP" go install tailscale.com/cmd/tailscale@v1.80.3 tailscale.com/cmd/tailscaled@v1.80.3
-      - name: Verify official Headscale v0.29.7
-        env:
-          URL: https://github.com/juanfont/headscale/releases/download/v0.29.7/headscale_0.29.7_linux_amd64
-        run: |
-          curl -fsSL --retry 2 "$URL" -o "$RUNNER_TEMP/headscale"
-          echo "e827fc9b12d958bc95b081c4401dd63f8e0471d025b45b508535a920532150a8  $RUNNER_TEMP/headscale" | sha256sum --check
-          chmod +x "$RUNNER_TEMP/headscale"
+      - name: Verify pinned official Headscale fixture
+        run: bash tests/fetch-headscale-fixture.sh "$RUNNER_TEMP/headscale"
       - name: Verify two-node WireGuard reachability and restart
         run: |
           HEADSCALE_BINARY="$RUNNER_TEMP/headscale" \

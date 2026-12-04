@@ -18,7 +18,7 @@
 
 ## Headscale 凭证交换
 
-服务端适配器固定使用经过版本核对的 Headscale v0.29.7 REST 合约。只接受管理员配置的 HTTPS 端点，不跟随重定向，不依赖代理环境，指定系统信任或专用 CA。正确数字码仅允许签发一把 2 分钟有效、不可复用、限定为 `tag:sindrelink` 的注册密钥，失败时不隐式重试。管理密钥与组网注册密钥分离。将来部署须显式配置该标签的访问策略，不能依赖默认放行。
+服务端适配器沿用 Headscale v0.29.7 的 REST 合约。CI 在同一脚本固定 Headscale v0.29.8 官方 Linux 二进制与校验值，以覆盖上游对新旧客户端混用的兼容修复。只接受管理员配置的 HTTPS 端点，不跟随重定向，不依赖代理环境，指定系统信任或专用 CA。正确数字码仅允许签发一把 2 分钟有效、不可复用、限定为 `tag:sindrelink` 的注册密钥，失败时不隐式重试。管理密钥与组网注册密钥分离。将来部署须显式配置该标签的访问策略，不能依赖默认放行。
 
 可用 `HEADSCALE_BINARY=/absolute/path/to/headscale bash tests/headscale_acceptance.sh` 运行真实凭证交换；使用隔离的本机 SQLite、Unix socket、临时证书及仅环回监听，不接触生产配置。测试通过只代表真实签发，不代表终端加入、跨网互通或撤销已验收。
 
@@ -62,7 +62,7 @@ Linux 安装专项在一次性 Ubuntu VM 构建真实桌面和官方测试客户
 
 ## Windows 后台安装试验
 
-Windows 专项先在一次性 VM 验证签名的官方 AMD64 MSI、拒绝错误校验值、后台能启动但不自动入网，以及重试安装不会接管或重启已有的 Tailscale 服务。测试版本仅用于隔离验证，不是发布依赖选择。下一阶段再衔接 SindreLink 桌面和数字码；没有任何 Windows 用户机器安装或组网动作。
+Windows 专项先在一次性 VM 验证签名的官方 AMD64 MSI、拒绝错误校验值、后台能启动但不自动入网，以及重试安装不会接管或重启已有的 Tailscale 服务。测试版本仅用于隔离验证，不是发布依赖选择。一次性 VM 也验证过桌面使用的归属检查能识别刚安装且待入网的实际后台。此证据只覆盖入网前状态，没有提交数字码，也没有在任何 Windows 用户机器上安装或组网。
 
 Windows 试验夹具固定用官方 1.104.7 x64 MSI，SHA-256 取自 [WinGet x64 MSI 清单](https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/t/Tailscale/Tailscale/1.104.7/Tailscale.Tailscale.installer.yaml)，另校验有效的发布者签名；不依赖临时获取校验文件。另有原生 Windows 桌面构建验收，构建通过不代表数字码或安装一体化已通过。
 
