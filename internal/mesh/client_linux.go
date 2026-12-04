@@ -96,3 +96,12 @@ func JoinManagedClient(ctx context.Context, cfg ClientConfig, code string) error
 	defer cancel()
 	return joinClient(ctx, cfg, &http.Client{Timeout: 8 * time.Second}, managedDaemon{}, code)
 }
+
+// ManagedDiagnostics reads only the dedicated SindreLink service.
+func ManagedDiagnostics(ctx context.Context, _ ClientConfig) (Diagnostics, error) {
+	st, err := os.Lstat(meshSocket)
+	if err != nil || st.Mode()&os.ModeSocket == 0 {
+		return Diagnostics{}, ErrLocalService
+	}
+	return readDiagnostics(ctx, meshCLI, "--socket="+meshSocket)
+}
