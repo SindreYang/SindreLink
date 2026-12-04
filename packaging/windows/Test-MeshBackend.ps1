@@ -84,11 +84,7 @@ try {
         throw 'The existing service unexpectedly changed.'
     }
     if ($joinTest) {
-        $env:SINDRELINK_TEST_WINDOWS_CODE_FILE = $LabCodeFile
-        try {
-            go test -count=1 -v ./internal/mesh -run '^TestWindowsInstalledBackendJoin$'
-            if ($LASTEXITCODE -ne 0) { throw 'The installed Windows client did not join with the lab code.' }
-        } finally { Remove-Item Env:SINDRELINK_TEST_WINDOWS_CODE_FILE }
+        & (Join-Path $PSScriptRoot 'Test-MeshStandardOperator.ps1') -LabCodeFile $LabCodeFile
         $joined = & $exe status --json 2>$null | Out-String | ConvertFrom-Json
         if ($joined.BackendState -ne 'Running' -or -not $joined.TailscaleIPs) {
             throw 'The installed client did not receive a virtual IP.'

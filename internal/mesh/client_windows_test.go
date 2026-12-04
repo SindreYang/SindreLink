@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/url"
@@ -102,16 +103,41 @@ func TestWindowsInstalledBackendOwnership(t *testing.T) {
 	}
 }
 
+var labWindowsCodeFile = flag.String("sindrelink.lab-code-file", "", "one-time input file for the disposable lab")
+var labWindowsOperatorSID = flag.String("sindrelink.lab-operator-sid", "", "expected standard account SID in the disposable lab")
+
 // This is the same entry point the Windows desktop uses, with a signed backend
 // and a one-time lab code. It is never enabled by the default unit tests.
 func TestWindowsInstalledBackendJoin(t *testing.T) {
-	path := os.Getenv("SINDRELINK_TEST_WINDOWS_CODE_FILE")
+	path := *labWindowsCodeFile
 	if path == "" {
 		t.Skip("real isolated enrollment not configured")
 	}
-	if os.Getenv("SINDRELINK_DISPOSABLE_VM") != "yes" {
-		t.Fatal("the test requires a disposable Windows VM")
+	if *labWindowsOperatorSID == "" {
+		t.Fatal("a disposable standard account is required")
 	}
+	token, err := syscall.OpenCurrentProcessToken()
+	if err != nil {
+		t.Fatal("could not query the test operator token")
+	}
+	defer token.Close()
+	user, err := token.GetTokenUser()
+	if err != nil {
+		t.Fatal("could not query the test operator SID")
+	}
+	sid, err := user.User.Sid.String()
+	if err != nil || sid != *labWindowsOperatorSID {
+		t.Fatal("the test is not running under the temporary standard account")
+	}
+	admins := syscall.NewLazyDLL(filepath.Join(os.Getenv("SystemRoot"), "System32", "shell32.dll")).NewProc("IsUserAnAdmin")
+	if err := admins.Find(); err != nil {
+		t.Fatal("could not verify standard account privileges")
+	}
+	isAdmin, _, _ := admins.Call()
+	if isAdmin != 0 {
+		t.Fatal("enrollment must not require administrator privileges")
+	}
+	t.Log("The installer is already finished; enrollment runs under a separate non-admin account.")
 	cfg, err := ManagedProfile("")
 	if err != nil {
 		t.Fatal("no managed Windows profile")
