@@ -40,7 +40,7 @@
 
 ## 双节点数据面测试
 
-专项 CI 的 `dataplane` 任务额外构建固定版本的官方 Tailscale 测试客户端；这不是生产依赖版本承诺。两个节点都使用临时状态、私有 socket 和 userspace 网络，不依赖系统 TUN，不启动现有系统服务。
+专项 CI 的 `dataplane` 与 Ubuntu 安装任务共用同一构建脚本，固定官方 Tailscale v1.104.7 源码版本，与 Windows MSI 实验版本对齐。仅上游测试客户端独立使用其要求的 Go 工具链，不更改 SindreLink 构建版本；这不是生产依赖版本承诺。两个节点都使用临时状态、私有 socket 和 userspace 网络，不依赖系统 TUN，不启动现有系统服务。
 
 测试要求两台独立进程用不同数字码进入同一隔离 Headscale，获得不同虚拟 IP，双向交换经过 WireGuard 的 TSMP 探测。随后重启其中一台，检查 IP 不变且无需再次输入码便恢复双向探测。它不验证 SSH/SMB 等普通应用、不同物理网络中的 P2P 成功率、Windows 安装或系统开机自启。
 

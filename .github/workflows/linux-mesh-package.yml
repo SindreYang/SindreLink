@@ -9,6 +9,7 @@ on:
       - 'cmd/server/mesh_installed_linux_test.go'
       - 'tests/headscale_acceptance.sh'
       - 'tests/fetch-headscale-fixture.sh'
+      - 'tests/build-tailscale-fixture.sh'
 
 permissions:
   contents: read
@@ -23,7 +24,7 @@ jobs:
         run: bash packaging/linux/test-deb.sh
   install:
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -36,7 +37,7 @@ jobs:
         working-directory: desktop
         run: go build -mod=mod -o "$RUNNER_TEMP/SindreLinkDesktop" .
       - name: Compile pinned official lab clients
-        run: GOBIN="$RUNNER_TEMP" go install tailscale.com/cmd/tailscale@v1.80.3 tailscale.com/cmd/tailscaled@v1.80.3
+        run: bash tests/build-tailscale-fixture.sh "$RUNNER_TEMP"
       - name: Verify pinned official Headscale fixture
         run: bash tests/fetch-headscale-fixture.sh "$RUNNER_TEMP/headscale"
       - name: Assemble package and exercise service lifecycle

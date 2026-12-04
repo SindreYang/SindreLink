@@ -6,6 +6,7 @@ on:
       - 'cmd/server/mesh_*.go'
       - 'tests/headscale_acceptance.sh'
       - 'tests/fetch-headscale-fixture.sh'
+      - 'tests/build-tailscale-fixture.sh'
       - '.github/workflows/headscale.yml'
 
 permissions:
@@ -27,7 +28,7 @@ jobs:
         run: HEADSCALE_BINARY="$RUNNER_TEMP/headscale" bash tests/headscale_acceptance.sh
   dataplane:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -35,8 +36,7 @@ jobs:
           go-version: '1.23.12'
           cache: false
       - name: Build pinned official Tailscale clients for isolated tests
-        run: |
-          GOBIN="$RUNNER_TEMP" go install tailscale.com/cmd/tailscale@v1.80.3 tailscale.com/cmd/tailscaled@v1.80.3
+        run: bash tests/build-tailscale-fixture.sh "$RUNNER_TEMP"
       - name: Verify pinned official Headscale fixture
         run: bash tests/fetch-headscale-fixture.sh "$RUNNER_TEMP/headscale"
       - name: Verify two-node WireGuard reachability and restart
