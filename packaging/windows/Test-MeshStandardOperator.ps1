@@ -30,11 +30,18 @@ try {
     & icacls.exe $work /grant ('*{0}:(OI)(CI)RX' -f $user.SID.Value) | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not grant the standard account read-only lab access.' }
 
+    # Model the regular operator's private writable TEMP without relaxing
+    # access to the signed service or the machine's existing directories.
+    $privateTemp = (New-Item -ItemType Directory -Path (Join-Path $work 'operator-temp')).FullName
+    & icacls.exe $privateTemp /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' ('*{0}:(OI)(CI)M' -f $user.SID.Value) | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not isolate the ordinary operator temporary directory.' }
+
     $credential = [PSCredential]::new(($env:COMPUTERNAME + '\' + $name), $password)
     $stdout = Join-Path $work 'stdout.log'
     $stderr = Join-Path $work 'stderr.log'
     $procArgs = @('-test.v', '-test.timeout=70s', '-test.run=^TestWindowsInstalledBackendJoin$',
-              ('-sindrelink.lab-code-file="{0}"' -f $code), ('-sindrelink.lab-operator-sid={0}' -f $user.SID.Value))
+              ('-sindrelink.lab-code-file="{0}"' -f $code), ('-sindrelink.lab-operator-sid={0}' -f $user.SID.Value),
+              ('-sindrelink.lab-operator-temp="{0}"' -f $privateTemp))
     $proc = Start-Process -FilePath $exe -Credential $credential -WorkingDirectory $work `
         -ArgumentList $procArgs -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
     foreach ($log in $stdout, $stderr) {

@@ -104,6 +104,7 @@ func TestWindowsInstalledBackendOwnership(t *testing.T) {
 }
 
 var labWindowsCodeFile = flag.String("sindrelink.lab-code-file", "", "one-time input file for the disposable lab")
+var labWindowsOperatorTemp = flag.String("sindrelink.lab-operator-temp", "", "private writable directory of the temporary lab operator")
 var labWindowsOperatorSID = flag.String("sindrelink.lab-operator-sid", "", "expected standard account SID in the disposable lab")
 
 // This is the same entry point the Windows desktop uses, with a signed backend
@@ -137,7 +138,21 @@ func TestWindowsInstalledBackendJoin(t *testing.T) {
 	if isAdmin != 0 {
 		t.Fatal("enrollment must not require administrator privileges")
 	}
-	t.Log("The installer is already finished; enrollment runs under a separate non-admin account.")
+	// Alternate-credential CI launches do not necessarily inherit a usable
+	// per-user TEMP like a normal Windows desktop session does.
+	if !filepath.IsAbs(*labWindowsOperatorTemp) {
+		t.Fatal("the lab operator requires a private writable temp directory")
+	}
+	t.Setenv("TEMP", *labWindowsOperatorTemp)
+	t.Setenv("TMP", *labWindowsOperatorTemp)
+	probe, err := os.MkdirTemp("", "sindrelink-lab-probe-")
+	if err != nil {
+		t.Fatal("the lab operator cannot create its own temporary directory")
+	}
+	if err := os.Remove(probe); err != nil {
+		t.Fatal("could not remove the lab operator's temporary probe")
+	}
+	t.Log("The installer is already finished; enrollment runs under a separate non-admin account with a writable personal temp directory.")
 	cfg, err := ManagedProfile("")
 	if err != nil {
 		t.Fatal("no managed Windows profile")
