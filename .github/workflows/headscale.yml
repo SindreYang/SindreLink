@@ -1,0 +1,30 @@
+name: Headscale loopback enrollment
+on:
+  pull_request:
+    paths:
+      - 'internal/mesh/**'
+      - 'tests/headscale_acceptance.sh'
+      - '.github/workflows/headscale.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  enroll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.12'
+          cache: false
+      - name: Verify official Headscale v0.29.7
+        env:
+          URL: https://github.com/juanfont/headscale/releases/download/v0.29.7/headscale_0.29.7_linux_amd64
+        run: |
+          curl -fsSL --retry 2 "$URL" -o "$RUNNER_TEMP/headscale"
+          echo "e827fc9b12d958bc95b081c4401dd63f8e0471d025b45b508535a920532150a8  $RUNNER_TEMP/headscale" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/headscale"
+      - name: Verify real key exchange over HTTPS
+        run: HEADSCALE_BINARY="$RUNNER_TEMP/headscale" bash tests/headscale_acceptance.sh
