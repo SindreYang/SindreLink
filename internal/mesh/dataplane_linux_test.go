@@ -8,7 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,8 +55,11 @@ func TestTwoRealMeshNodes(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 	env := append(os.Environ(), "SSL_CERT_FILE="+caFile, "TS_NO_LOGS_NO_SUPPORT=true")
-	a := &labNode{bin: bin, daemon: daemon, dir: dir, name: "node-a", env: env}
-	b := &labNode{bin: bin, daemon: daemon, dir: dir, name: "node-b", env: env}
+	a := &labNode{bin: bin, daemon: daemon, dir: dir, name: "node-a", env: env, socks: freeTCP(t)}
+	b := &labNode{bin: bin, daemon: daemon, dir: dir, name: "node-b", env: env, socks: freeTCP(t)}
+	if a.socks == b.socks {
+		t.Fatal("local SOCKS5 port allocation collided")
+	}
 	for _, n := range []*labNode{a, b} {
 		if err := n.start(ctx); err != nil {
 			t.Fatal(err)
@@ -89,6 +97,24 @@ func TestTwoRealMeshNodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log("two different virtual IPs exchanged authenticated TSMP packets in both directions")
+	// Each process serves a different ordinary HTTP application using only
+	// its own overlay IP. Their underlying servers bind random loopback ports.
+	appA, appB := echoLab("node-a"), echoLab("node-b")
+	defer appA.Close()
+	defer appB.Close()
+	if err := a.serve(ctx, appA.Listener.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.serve(ctx, appB.Listener.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.httpProbe(ctx, ipB, "node-b", "a-before-restart"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.httpProbe(ctx, ipA, "node-a", "b-before-restart"); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("ordinary HTTP payloads and replies crossed both virtual IPs over the VPN")
 	b.stop()
 	if err := b.start(ctx); err != nil {
 		t.Fatal(err)
@@ -105,14 +131,20 @@ func TestTwoRealMeshNodes(t *testing.T) {
 	if err := b.ping(ctx, ipA); err != nil {
 		t.Fatal(err)
 	}
-	t.Log("second daemon restarted with the same identity and restored both directions without another code")
+	if err := a.httpProbe(ctx, ipB, "node-b", "a-after-restart"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.httpProbe(ctx, ipA, "node-a", "b-after-restart"); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("second daemon restarted with the same identity and restored TSMP and HTTP in both directions without another code")
 }
 
 type labNode struct {
-	bin, daemon, dir, name string
-	env                    []string
-	proc                   *exec.Cmd
-	ip                     netip.Addr
+	bin, daemon, dir, name, socks string
+	env                           []string
+	proc                          *exec.Cmd
+	ip                            netip.Addr
 }
 
 func (n *labNode) socket() string { return filepath.Join(n.dir, n.name+".sock") }
@@ -122,7 +154,7 @@ func (n *labNode) start(ctx context.Context) error {
 		return err
 	}
 	n.proc = exec.CommandContext(ctx, n.daemon, "--state="+filepath.Join(n.dir, n.name+".state"),
-		"--socket="+n.socket(), "--tun=userspace-networking", "--port=0", "--no-logs-no-support")
+		"--socket="+n.socket(), "--tun=userspace-networking", "--port=0", "--no-logs-no-support", "--socks5-server="+n.socks)
 	n.proc.Env = n.env
 	log, err := os.OpenFile(filepath.Join(n.dir, n.name+".log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
@@ -216,4 +248,70 @@ func (n *labNode) ping(ctx context.Context, target netip.Addr) error {
 		return fmt.Errorf("%s TSMP did not reach %s: %s", n.name, target, out)
 	}
 	return nil
+}
+
+const testOverlayPort = "18084"
+
+func freeTCP(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().String()
+	if err = l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return port
+}
+
+func echoLab(name string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/probe" {
+			http.NotFound(w, r)
+			return
+		}
+		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256))
+		if err != nil {
+			http.Error(w, "invalid test payload", 400)
+			return
+		}
+		fmt.Fprintf(w, "%s:%s", name, b)
+	}))
+}
+
+func (n *labNode) serve(ctx context.Context, target string) error {
+	b, err := n.cli(ctx, "serve", "--bg", "--tcp="+testOverlayPort, "tcp://"+target).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s could not start isolated overlay listener: %s", n.name, b)
+	}
+	return nil
+}
+
+func (n *labNode) httpProbe(ctx context.Context, target netip.Addr, wantNode, payload string) error {
+	wait, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	endpoint := "http://" + net.JoinHostPort(target.String(), testOverlayPort) + "/probe"
+	transport := &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "socks5", Host: n.socks})}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for {
+		req, err := http.NewRequestWithContext(wait, http.MethodPost, endpoint, strings.NewReader(payload))
+		if err != nil {
+			return err
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			b, readErr := io.ReadAll(io.LimitReader(resp.Body, 512))
+			resp.Body.Close()
+			if readErr == nil && resp.StatusCode == http.StatusOK && string(b) == wantNode+":"+payload {
+				return nil
+			}
+		}
+		select {
+		case <-wait.Done():
+			return fmt.Errorf("%s did not receive expected test HTTP payload from %s", n.name, target)
+		case <-time.After(350 * time.Millisecond):
+		}
+	}
 }
