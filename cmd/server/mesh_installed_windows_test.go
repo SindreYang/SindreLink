@@ -109,13 +109,17 @@ func TestInstalledWindowsMeshJoin(t *testing.T) {
 	if err := os.WriteFile(code, []byte(invite.Code), 0600); err != nil {
 		t.Fatal(err)
 	}
-	script, err := filepath.Abs(filepath.Join("..", "..", "packaging", "windows", "Test-MeshBackend.ps1"))
+	// go test starts in cmd/server, but the PowerShell fixture runs Go packages
+	// relative to the repository root.
+	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
+	script := filepath.Join(root, "packaging", "windows", "Test-MeshBackend.ps1")
 	cmd := exec.CommandContext(ctx, "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", script,
 		"-MsiPath", os.Getenv("SINDRELINK_TEST_WINDOWS_MSI"), "-Sha256", os.Getenv("SINDRELINK_TEST_WINDOWS_MSI_SHA256"),
 		"-LabProfile", profile, "-LabCodeFile", code)
+	cmd.Dir = root
 	// The child needs the profile and short code, not the provider API key.
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
