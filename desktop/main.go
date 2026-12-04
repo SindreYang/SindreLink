@@ -25,8 +25,7 @@ func main(){
  quit:=func(){stop();a.Quit()}
  auto:=widget.NewCheck("登录系统后自动启动",nil);auto.SetChecked(isStartup(exe));auto.OnChanged=func(v bool){if err:=setStartup(exe,v);err!=nil{dialog.ShowError(err,w);auto.OnChanged=nil;auto.SetChecked(!v);auto.OnChanged=func(v bool){if err:=setStartup(exe,v);err!=nil{dialog.ShowError(err,w)}}}}
  frpPanel:=container.NewVBox(widget.NewLabelWithStyle("SindreLink",fyne.TextAlignCenter,fyne.TextStyle{Bold:true}),status,widget.NewForm(widget.NewFormItem("服务器",server),widget.NewFormItem("固定密钥",key),widget.NewFormItem("CA 文件",ca)),widget.NewButton("选择 CA 文件",func(){d:=dialog.NewFileOpen(func(r fyne.URIReadCloser,e error){if e==nil&&r!=nil{ca.SetText(r.URI().Path());r.Close()}},w);d.Show()}),container.NewGridWithColumns(2,widget.NewButton("连接",start),widget.NewButton("断开",stop)),auto,widget.NewButton("打开管理网页",open),widget.NewButton("退出",quit))
- var meshConfig mesh.ClientConfig
- if mesh.LocalClientSupported()&&l.Read(filepath.Join(filepath.Dir(exe),"mesh-client.json"),&meshConfig)==nil&&meshConfig.Server!=""&&meshConfig.Control!=""{
+ if meshConfig,err:=mesh.ManagedProfile(exe);err==nil{
   w.SetContent(container.NewAppTabs(container.NewTabItem("私有组网",meshPanel(meshConfig)),container.NewTabItem("穿透",frpPanel)))
  }else{w.SetContent(frpPanel)}
  tray:=false;if desk,ok:=a.(desktop.App);ok{tray=true;desk.SetSystemTrayMenu(fyne.NewMenu("SindreLink",fyne.NewMenuItem("打开窗口",func(){w.Show();w.RequestFocus()}),fyne.NewMenuItem("打开管理网页",open),fyne.NewMenuItem("退出",quit)));w.SetCloseIntercept(w.Hide)}else{w.SetCloseIntercept(quit)}

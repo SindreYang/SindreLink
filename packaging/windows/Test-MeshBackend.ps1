@@ -17,8 +17,17 @@ catch {
     $rejected = $true
 }
 if (-not $rejected) { throw 'A wrong checksum was accepted.' }
+$receiptDir = Join-Path $env:ProgramFiles 'SindreLink'
+if (Test-Path -LiteralPath $receiptDir) { throw 'Expected no pilot profile directory.' }
+$profile = Join-Path $env:RUNNER_TEMP 'sindrelink-lab-profile.json'
+'{"Server":"https://manager.example.invalid","Control":"https://control.example.invalid"}' |
+    Set-Content -Encoding utf8NoBOM -LiteralPath $profile
 try {
-    & $installer -MsiPath $MsiPath -Sha256 $Sha256
+    & $installer -MsiPath $MsiPath -Sha256 $Sha256 -PilotProfile $profile
+    $receipt = Get-Content -Raw -LiteralPath (Join-Path $receiptDir 'mesh-owner.json') | ConvertFrom-Json
+    if ($receipt.Version -ne 1 -or $receipt.CLISHA256.Length -ne 64 -or $receipt.ServiceSHA256.Length -ne 64) {
+        throw 'No valid ownership receipt was written.'
+    }
     $service = Get-Service -Name Tailscale
     $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(25))
     $exe = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe'
@@ -29,6 +38,12 @@ try {
     if ($state.BackendState -ne 'NeedsLogin' -or ($null -ne $ips -and $ips.Value)) {
         throw 'A clean install must not join a network automatically.'
     }
+
+    $env:SINDRELINK_TEST_OWNED_WINDOWS = 'yes'
+    try {
+        go test -count=1 -v ./internal/mesh -run '^TestWindowsInstalledBackendOwnership$'
+        if ($LASTEXITCODE -ne 0) { throw 'The client did not recognize the freshly installed Windows backend.' }
+    } finally { Remove-Item Env:SINDRELINK_TEST_OWNED_WINDOWS }
 
     $before = Get-CimInstance Win32_Service -Filter "Name='Tailscale'"
     $rejected = $false
@@ -45,6 +60,9 @@ try {
     Write-Output 'Signed MSI installed on a fresh Windows VM without enrolling; an existing service was left running.'
 } finally {
     # The preflight proved the test started on a clean machine.
+    $receiptFile = Join-Path $receiptDir 'mesh-owner.json'
+    if (Test-Path -LiteralPath $receiptFile) { Remove-Item -LiteralPath $receiptFile }
+    if (Test-Path -LiteralPath $receiptDir) { [IO.Directory]::Delete($receiptDir, $false) }
     if (Get-Service -Name Tailscale -ErrorAction SilentlyContinue) {
         $msi = (Get-Item -LiteralPath $MsiPath).FullName
         $process = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList @(

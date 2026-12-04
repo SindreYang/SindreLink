@@ -1,9 +1,9 @@
-//go:build !linux
+//go:build !linux && !windows
 
 package mesh
 
 import "context"
 
-func LocalClientSupported() bool { return false }
+func ManagedProfile(string) (ClientConfig, error) { return ClientConfig{}, ErrLocalService }
 
 func JoinManagedClient(context.Context, ClientConfig, string) error { return ErrLocalService }

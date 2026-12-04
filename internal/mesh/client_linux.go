@@ -18,7 +18,23 @@ const (
 	meshCLI    = "/usr/lib/sindrelink/tailscale"
 )
 
-func LocalClientSupported() bool { return true }
+func ManagedProfile(exe string) (ClientConfig, error) {
+	var cfg ClientConfig
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(exe), "mesh-client.json"))
+	if err != nil {
+		return cfg, err
+	}
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		return cfg, err
+	}
+	if _, err := httpsOrigin(cfg.Server); err != nil {
+		return cfg, err
+	}
+	if _, err := httpsOrigin(cfg.Control); err != nil {
+		return cfg, err
+	}
+	return cfg, nil
+}
 
 type managedDaemon struct{}
 
