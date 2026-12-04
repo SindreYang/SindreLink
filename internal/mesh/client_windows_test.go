@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -130,9 +131,33 @@ func TestWindowsInstalledBackendJoin(t *testing.T) {
 	if err != nil || len(b) > 16 {
 		t.Fatal("invalid lab code file")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
-	if err := JoinManagedClient(ctx, cfg, strings.TrimSpace(string(b))); err != nil {
-		t.Fatalf("real desktop enrollment failed: %v", err)
+	code := strings.TrimSpace(string(b))
+	if !validCode(code) {
+		t.Fatal("invalid lab invitation")
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
+	defer cancel()
+	// Reject several wrong entries from the same installed device without
+	// rotating the real code or consuming the service's unused registration.
+	attempts := 0
+	for _, wrong := range []string{"000000", "000001", "000002", "000003"} {
+		if wrong == code {
+			continue
+		}
+		if err := JoinManagedClient(ctx, cfg, wrong); !errors.Is(err, ErrCode) {
+			t.Fatalf("wrong numeric code did not produce the expected rejection: %v", err)
+		}
+		attempts++
+		if attempts == 3 {
+			break
+		}
+	}
+	if err := JoinManagedClient(ctx, cfg, code); err != nil {
+		t.Fatalf("real desktop enrollment after the three wrong attempts failed: %v", err)
+	}
+	diag, err := ManagedDiagnostics(ctx, cfg)
+	if err != nil || diag.VirtualIP == "" {
+		t.Fatalf("desktop diagnostics did not report the assigned virtual IP: %v", err)
+	}
+	t.Log("Three wrong numeric entries did not lock the device; its original invitation still worked.")
 }
