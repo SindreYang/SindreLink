@@ -175,10 +175,27 @@ func (m managedWindows) join(ctx context.Context, control, key string) error {
 	return nil
 }
 
-func JoinManagedClient(ctx context.Context, cfg ClientConfig, code string) error {
+func ownedWindowsCLI(cfg ClientConfig) (string, error) {
 	r, cli, err := verifyWindowsBackend(os.Getenv("ProgramFiles"))
 	if err != nil || r.ClientConfig != cfg || !registeredServiceMatches(filepath.Join(filepath.Dir(cli), "tailscaled.exe")) {
-		return ErrLocalService
+		return "", ErrLocalService
+	}
+	return cli, nil
+}
+
+// ManagedDiagnostics does not contact any unowned Windows service.
+func ManagedDiagnostics(ctx context.Context, cfg ClientConfig) (Diagnostics, error) {
+	cli, err := ownedWindowsCLI(cfg)
+	if err != nil {
+		return Diagnostics{}, err
+	}
+	return readDiagnostics(ctx, cli)
+}
+
+func JoinManagedClient(ctx context.Context, cfg ClientConfig, code string) error {
+	cli, err := ownedWindowsCLI(cfg)
+	if err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()

@@ -45,3 +45,11 @@ jobs:
           SINDRELINK_TEST_TAILSCALE="$RUNNER_TEMP/tailscale" \
           SINDRELINK_TEST_TAILSCALED="$RUNNER_TEMP/tailscaled" \
           bash tests/headscale_acceptance.sh
+      - name: Verify real DERP data and diagnostic classification without UDP
+        env:
+          SINDRELINK_TEST_RELAY_ONLY: 'yes'
+        run: |
+          HEADSCALE_BINARY="$RUNNER_TEMP/headscale" \
+          SINDRELINK_TEST_TAILSCALE="$RUNNER_TEMP/tailscale" \
+          SINDRELINK_TEST_TAILSCALED="$RUNNER_TEMP/tailscaled" \
+          bash tests/headscale_acceptance.sh

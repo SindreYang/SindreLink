@@ -55,6 +55,11 @@ func TestTwoRealMeshNodes(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 	env := append(os.Environ(), "SSL_CERT_FILE="+caFile, "TS_NO_LOGS_NO_SUPPORT=true")
+	relayOnly := os.Getenv("SINDRELINK_TEST_RELAY_ONLY") == "yes"
+	if relayOnly {
+		// Disable UDP only inside these temporary daemon processes.
+		env = append(env, "TS_DEBUG_ALWAYS_USE_DERP=true")
+	}
 	a := &labNode{bin: bin, daemon: daemon, dir: dir, name: "node-a", env: env, socks: freeTCP(t)}
 	b := &labNode{bin: bin, daemon: daemon, dir: dir, name: "node-b", env: env, socks: freeTCP(t)}
 	if a.socks == b.socks {
@@ -115,6 +120,16 @@ func TestTwoRealMeshNodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log("ordinary HTTP payloads and replies crossed both virtual IPs over the VPN")
+	if relayOnly {
+		for _, n := range []*labNode{a, b} {
+			d, err := readDiagnostics(ctx, n.bin, "--socket="+n.socket())
+			if err != nil || d.VirtualIP != n.ip.String() || d.Relayed != 1 || d.Direct != 0 || d.Unknown != 0 {
+				t.Fatalf("%s did not report one active relayed path after HTTP: direct=%d relay=%d unknown=%d, %v",
+					n.name, d.Direct, d.Relayed, d.Unknown, err)
+			}
+		}
+		t.Log("both desktops' diagnostic path rules identified real HTTP over the isolated DERP relay")
+	}
 	b.stop()
 	if err := b.start(ctx); err != nil {
 		t.Fatal(err)

@@ -81,5 +81,16 @@ func TestInstalledLinuxMeshJoin(t *testing.T) {
 	if err != nil || len(nodes) != 1 || len(nodes[0].Addresses) == 0 {
 		t.Fatalf("joined node is absent from the provider: %v", err)
 	}
+	diag, err := mesh.ManagedDiagnostics(ctx, cfg)
+	if err != nil || diag.VirtualIP == "" {
+		t.Fatalf("installed client did not report a virtual IP: %v", err)
+	}
+	var matching bool
+	for _, addr := range nodes[0].Addresses {
+		matching = matching || diag.VirtualIP == addr.String()
+	}
+	if !matching {
+		t.Fatal("desktop diagnostics IP differs from the admitted device")
+	}
 	t.Log("ordinary desktop operator entered one numeric code and the installed service received a virtual IP")
 }
