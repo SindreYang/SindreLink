@@ -1,0 +1,35 @@
+name: Caddy loopback acceptance
+on:
+  pull_request:
+    paths:
+      - "cmd/server/**"
+      - "internal/link/**"
+      - ".github/workflows/caddy-loopback.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  loopback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.12"
+          cache: false
+      - name: Fetch and verify pinned Caddy
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 --max-time 90 \
+            https://github.com/caddyserver/caddy/releases/download/v2.10.2/caddy_2.10.2_linux_amd64.tar.gz \
+            -o caddy_2.10.2_linux_amd64.tar.gz
+          echo '747df7ee74de188485157a383633a1a963fd9233b71fbb4a69ddcbcc589ce4e2cc82dacf5dbbe136cb51d17e14c59daeb5d9bc92487610b0f3b93680b2646546  caddy_2.10.2_linux_amd64.tar.gz' | sha512sum -c -
+          tar -xzf caddy_2.10.2_linux_amd64.tar.gz caddy
+          echo "SINDRE_TEST_CADDY=$RUNNER_TEMP/caddy" >> "$GITHUB_ENV"
+      - name: Verify routes over real HTTP and TLS
+        run: go test -v -count=1 ./cmd/server -run '^TestCaddyLoopback$'
