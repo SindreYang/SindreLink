@@ -45,11 +45,15 @@ if ($publisher -notmatch '^Tailscale Inc\.?$') {
 }
 $profile = $null
 if ($PilotProfile) {
-    $profile = Get-Content -Raw -LiteralPath $PilotProfile | ConvertFrom-Json -AsHashtable
-    if ($profile.Count -ne 2 -or -not $profile.Contains('Server') -or -not $profile.Contains('Control')) {
+    $profile = Get-Content -Raw -LiteralPath $PilotProfile | ConvertFrom-Json
+    if ($profile -isnot [PSCustomObject]) {
         throw 'The pilot profile must contain only Server and Control.'
     }
-    foreach ($address in $profile.Values) {
+    $keys = @($profile.PSObject.Properties.Name)
+    if ($keys.Count -ne 2 -or 'Server' -cnotin $keys -or 'Control' -cnotin $keys) {
+        throw 'The pilot profile must contain only Server and Control.'
+    }
+    foreach ($address in @($profile.Server, $profile.Control)) {
         $u = $null
         if ($address -isnot [string] -or $address -match '\s' -or $address.Contains('?') -or $address.Contains('#') -or
             -not [Uri]::TryCreate($address, [UriKind]::Absolute, [ref]$u) -or
@@ -109,7 +113,9 @@ try {
                 throw 'Installed SindreLink desktop checksum mismatch.'
             }
         }
-        $receipt | ConvertTo-Json -Compress | Set-Content -Encoding utf8NoBOM -LiteralPath (Join-Path $dir.FullName 'mesh-owner.json')
+        # Write UTF-8 without a BOM on both Windows PowerShell 5.1 and PowerShell 7.
+        $json = $receipt | ConvertTo-Json -Compress
+        [IO.File]::WriteAllText((Join-Path $dir.FullName 'mesh-owner.json'), $json)
     }
 } catch {
     $installFailure = $_

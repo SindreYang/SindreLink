@@ -92,23 +92,26 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP 'sindrelink-lab-expanded'
           Expand-Archive -LiteralPath $zip -DestinationPath $dir
           $entry = Join-Path $dir 'Install-MeshClient.ps1'
-          & $entry -CheckOnly
+          $shell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+          $shellVersion = & $shell -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()'
+          if ($LASTEXITCODE -ne 0 -or $shellVersion -notlike '5.1.*') { throw 'Built-in Windows PowerShell 5.1 was not used.' }
+          & $shell -NoLogo -NoProfile -NonInteractive -File $entry -CheckOnly
+          if ($LASTEXITCODE -ne 0) { throw 'PowerShell 5.1 bundle preflight failed.' }
           $profile = Join-Path $dir 'mesh-profile.json'
           $expected = Get-Content -LiteralPath (Join-Path $dir 'bundle-manifest.json') -Raw | ConvertFrom-Json -AsHashtable
           Add-Content -LiteralPath $profile -Value ' '
-          $rejected = $false
-          try { & $entry -CheckOnly }
-          catch {
-            if ($_.Exception.Message -ne 'SindreLink bundle checksum mismatch: mesh-profile.json') { throw }
-            $rejected = $true
+          $PSNativeCommandUseErrorActionPreference = $false
+          $rejection = & $shell -NoLogo -NoProfile -NonInteractive -File $entry -CheckOnly 2>&1 | Out-String
+          if ($LASTEXITCODE -eq 0 -or $rejection -notmatch 'checksum mismatch: mesh-profile\.json') {
+            throw 'The installer did not explicitly reject the modified profile.'
           }
-          if (-not $rejected) { throw 'The installer accepted a modified profile.' }
           Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
           $installed = $false
           $root = Join-Path $env:ProgramFiles 'SindreLink'
           $exe = Join-Path $root 'SindreLinkDesktop.exe'
           try {
-            & $entry
+            & $shell -NoLogo -NoProfile -NonInteractive -File $entry
+            if ($LASTEXITCODE -ne 0) { throw 'PowerShell 5.1 trial bundle installation failed.' }
             $installed = $true
             if ((Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash -ne $expected['files']['SindreLinkDesktop.exe']) {
               throw 'The installed desktop is not the candidate desktop.'
@@ -118,7 +121,7 @@ jobs:
               throw 'The installed profile does not match the bundle.'
             }
             (Get-Service -Name Tailscale).WaitForStatus('Running', [TimeSpan]::FromSeconds(25))
-            Write-Output 'WINDOWS_TRIAL_BUNDLE_INSTALL_VERIFIED'
+            Write-Output 'WINDOWS_TRIAL_BUNDLE_INSTALL_VERIFIED_WITH_POWERSHELL_5_1'
           } finally {
             if ($installed) {
               try {
